@@ -5,7 +5,7 @@
 | **Status** | Accepted (modular monolith chosen by aditya, 2026-12-12). Related open questions are tracked in the architecture doc. |
 | **Date** | 2026-12-12 |
 | **Decider** | aditya |
-| **Related** | [Architecture](../architecture.md) |
+| **Related** | [Architecture](../architecture.md), [Database design](../database-design.md) |
 
 ## Context
 
@@ -46,8 +46,12 @@ owning module (`events`) exposing functions that take part in a transaction star
 
 - Seats are reserved with an **atomic conditional update** (`seatsAvailable >= n`), backed by a
   `CHECK (seatsAvailable >= 0)` constraint, so concurrent bookings cannot oversell.
-- Cancellation flips the status with a conditional update (`status = CONFIRMED`) and restores seats
-  only if that update changed a row, so a booking is cancelled, and its seats restored, exactly once.
+- Cancellation first restores seats with a conditional update that also checks the event hasn't
+  started (`starts_at > now`), which locks the event row, then flips the status with a conditional
+  update (`status = confirmed`). If either matches no row the whole transaction rolls back. So a
+  booking is cancelled, and its seats restored, exactly once, and never after the event has started,
+  even if it is rescheduled at the same moment. (Revised design pending approval, DB-Q13 in the
+  database design.)
 
 The single shared database also lets the schema protect cross-module rules directly: the
 `Booking → Event` foreign key is `ON DELETE RESTRICT`, so an event with bookings cannot be deleted
@@ -105,10 +109,12 @@ src/controllers/  src/services/  src/repositories/  src/routes/
 ### Positive
 
 - **One process, one database, one deploy.** Simple to run locally, test and explain.
-- **Booking consistency is straightforward:** a single PostgreSQL transaction plus an atomic
-  conditional update protects against overbooking and double cancellation (architecture §8.3).
+- **Booking consistency is straightforward:** single PostgreSQL transactions with atomic
+  conditional updates protect against overbooking, double cancellation and cancel-vs-reschedule
+  races, with no explicit locks or retries (architecture §8.3, database design §7).
 - **Database constraints can guard cross-module invariants** (seat count never negative, events
-  with bookings can't be deleted) because every module shares one schema.
+  with bookings can't be deleted, booking totals match unit price × tickets) because every module
+  shares one schema.
 - **Business rules live in services** that receive repositories by constructor injection, so they can
   be unit-tested with fakes. This makes a clear Red-Green-Refactor history easy.
 - **Code is grouped by business capability**, so each module maps directly to a section of the brief.
