@@ -26,6 +26,27 @@ export default defineConfig(
     },
   },
 
+  // Allow deliberately unused names when they start with an underscore, e.g. Express's
+  // four-argument error handler signature `(err, req, res, _next)`.
+  {
+    rules: {
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        { argsIgnorePattern: '^_', varsIgnorePattern: '^_', destructuredArrayIgnorePattern: '^_' },
+      ],
+    },
+  },
+
+  // Supertest's response body is typed `any`; tests assert on it directly.
+  {
+    files: ['**/*.test.ts', '**/tests/**/*.ts'],
+    rules: {
+      '@typescript-eslint/no-unsafe-member-access': 'off',
+      '@typescript-eslint/no-unsafe-assignment': 'off',
+      '@typescript-eslint/no-unsafe-argument': 'off',
+    },
+  },
+
   // Plain JavaScript config files aren't part of any TypeScript project.
   { files: ['**/*.js'], extends: [tseslint.configs.disableTypeChecked] },
 
