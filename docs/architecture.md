@@ -33,6 +33,9 @@ Decisions made by aditya after the first review (2026-12-12). Each links to the 
 | D8 | Search supports **all filters in the brief**: name, venue, category, date range, price range. | §12 (Q-E2) |
 | D9 | Money is stored in a **decimal database type**, never floating point. | §7, §12 (Q-D1) |
 | D10 | Event category is a **predefined set of allowed values**. | §7, §12 (Q-D2) |
+| D11 | **Any booking, cancelled ones included, blocks event deletion.** Enforced only by the `bookings.event_id` foreign key with `ON DELETE RESTRICT`; the API translates the database error into a clear 409. No module dependency from `events` to `bookings`. | §5.3, [database design](database-design.md) |
+| D12 | Categories are initially exactly **concert, conference, sports, theatre**. | §7, [database design](database-design.md) |
+| D13 | Money is **`DECIMAL(10,2)`** in PostgreSQL, sent through the API as **decimal strings** (e.g. `"499.00"`). Currency is **INR**. | §7, [database design](database-design.md) |
 
 ---
 
@@ -284,7 +287,7 @@ separate is the current plan, since it was part of the chosen module list.
 *Bookings*, but it only changes an event's seat inventory and is admin-only. It lives in `events`,
 because `events` owns `seatsAvailable`. If it lived in `bookings`, two modules would write the same column.
 
-**Dependency note on delete (Open, Q-M3):** D3 means the events module must know whether bookings
+**Dependency note on delete (Decided, D11: option (a)):** D3 means the events module must know whether bookings
 exist, but `bookings → events` is the only allowed direction, and `events → bookings` would create a
 cycle. Options:
 
@@ -296,8 +299,10 @@ cycle. Options:
   the service and unit-testable, but adds an abstraction.
 - (c) Both: (b) for a clear error and unit tests, (a) as the safety net.
 
-**Recommendation: (c).** The FK restriction is cheap and is needed anyway to honour "no cascading
-deletion". The injected check makes the rule explicit in the service, where business rules belong.
+**Chosen: (a).** The FK restriction enforces the rule, including for cancelled bookings and under
+concurrency, without adding a dependency between modules. The events repository translates the
+foreign-key violation into a `ConflictError`, which the API returns as 409. The rule is therefore
+tested with an integration test against the real database rather than a unit test with fakes.
 
 ### 5.4 `bookings`
 
@@ -388,61 +393,25 @@ frontend/src/
 
 ---
 
-## 7. Data model (Proposed, first draft)
+## 7. Data model
 
-A full review of the database design and domain model is the next step, before implementation.
-This is the starting point for that review.
+The full database design, with the ER diagram, data dictionary, constraints, indexes and how the
+schema supports concurrent bookings, is in **[database-design.md](database-design.md)**. It is under
+review, and no Prisma schema or migration will be written until it is approved.
 
-```
-User
-  id             UUID, primary key
-  email          unique
-  passwordHash
-  name           (Open: Q-D5, is a name collected at registration?)
-  role           USER | ADMIN, default USER        (D4: only the seed script creates ADMIN)
-  createdAt
+Summary: three tables (`users`, `events`, `bookings`) and three enums (`user_role`,
+`event_category`, `booking_status`). A booking references one user and one event, both with
+`ON DELETE RESTRICT`. Ticket availability is a counter on the event. A booking stores its own price
+snapshot. Cancellation is a status change, never a delete.
 
-Event
-  id             UUID, primary key      ← "unique ID"
-  code           unique                 ← "event code"
-  name
-  venue
-  category       enum of allowed values (D10; exact list Open: Q-D2)
-  startsAt       timestamp with time zone, stored in UTC
-  ticketPrice    NUMERIC / Prisma Decimal (D9; precision and currency Open: Q-D1)
-  seatsAvailable integer, CHECK (seatsAvailable >= 0)   (D1)
-  createdAt, updatedAt
-
-Booking
-  id             UUID, primary key
-  userId         → User
-  eventId        → Event, ON DELETE RESTRICT            (D3: no cascade)
-  tickets        integer, CHECK (tickets >= 1)
-  totalPrice     NUMERIC / Prisma Decimal, ticketPrice × tickets, copied at booking time (D9)
-  status         CONFIRMED | CANCELLED
-  bookedAt       timestamp with time zone
-  cancelledAt    nullable timestamp     (not required by the brief; Open: Q-D4)
-```
-
-**Money in code.** Prisma returns `NUMERIC` columns as `Decimal` objects, not JavaScript numbers.
+**Money in code.** Prisma returns `DECIMAL` columns as `Decimal` objects, not JavaScript numbers.
 `totalPrice` must be computed with `Decimal` arithmetic (`ticketPrice.mul(tickets)`), never by
 converting to `number` first, or the floating-point problem comes back in the application layer.
-How prices are sent over JSON (as a string such as `"49.99"`, or as a number) is **Open (Q-D6)**.
-A string keeps exact precision; a number is easier for the frontend.
+Prices go over JSON as decimal strings (D13), so they stay exact end to end.
 
 **Constraints Prisma can't declare.** Prisma's schema language has no `CHECK` constraints. They are
 added by editing the SQL of the Prisma Migrate migration that creates the table, which Prisma
 supports. This is worth knowing for the interview: the schema file alone won't show them.
-
-Design notes:
-
-- **Price snapshot.** `totalPrice` is stored, not computed from the event, because the brief says it
-  uses the ticket price *at the time of booking*. If an admin later changes the price, existing
-  bookings are unaffected.
-- **Database constraints as a safety net:** unique `code`, `CHECK (seatsAvailable >= 0)`,
-  `CHECK (tickets >= 1)`. The service still validates first so the user gets a clear error, but the
-  database guarantees the invariant even if a bug slips through.
-- **Times in UTC.** All "has the event started?" checks compare UTC timestamps on the server.
 
 ---
 
@@ -616,7 +585,7 @@ cases are for aditya to define.** The questions in section 12 will add to this l
 | Rule | Unit (service) | API (Supertest) | E2E |
 |---|---|---|---|
 | Unique event code (create and update) | ✓ | ✓ (409 + DB constraint) | |
-| Event with bookings can't be deleted (D3) | ✓ | ✓ (FK restriction) | |
+| Event with any booking, cancelled included, can't be deleted (D3, D11) | | ✓ (FK restriction mapped to 409) | |
 | Registration never creates an admin (D4) | ✓ | ✓ | |
 | Cancellation restores seats exactly once, even under concurrent requests (D2) | | ✓ (parallel requests) | |
 | Search by each filter in the brief (D8) | ✓ | ✓ | ✓ |
@@ -660,8 +629,7 @@ already answered are marked **Decided** with a link to the decision log, so the 
 
 - **Q-M1.** Keep `users` separate from `auth` (current plan) or fold it in (section 5.1).
 - **Q-M2. Decided (D6):** add-seats lives in `events`.
-- **Q-M3.** How `events` learns an event has bookings without a dependency cycle (section 5.3).
-  Recommendation: FK `RESTRICT` plus an injected check.
+- **Q-M3. Decided (D11):** FK `ON DELETE RESTRICT` only, with the database error mapped to 409.
 
 ### Events
 
@@ -691,9 +659,7 @@ already answered are marked **Decided** with a link to the decision log, so the 
 - **Q-B3.** Can a user book the same event more than once? The brief doesn't forbid it.
 - **Q-B4.** Can admins book tickets like regular users?
 - **Q-B5. Decided (D3):** deleting an event that has bookings is blocked. No cascade.
-  - **Q-B5a (Open, needs confirming):** does "has bookings" include **cancelled** bookings? Reading
-    the decision's goal ("don't lose booking history"), this draft assumes **yes, any booking blocks
-    the delete**, since cancelled bookings are history too. Please confirm.
+  - **Q-B5a. Decided (D11):** yes, cancelled bookings block deletion too.
   - **Q-B5b (Open):** with deletion blocked, an admin has no way to retire an event that has sold
     tickets. Is that acceptable for this assessment, or is some other action wanted later (out of
     scope for now)?
@@ -712,17 +678,15 @@ already answered are marked **Decided** with a link to the decision log, so the 
 
 ### Data
 
-- **Q-D1. Decided (D9):** a decimal database type (PostgreSQL `NUMERIC`, Prisma `Decimal`).
-  **Still open:** precision and scale (e.g. `NUMERIC(10, 2)`), and which currency the app uses.
-- **Q-D2. Decided (D10):** a predefined set of allowed values. **Still open:** the exact list. The
-  brief gives concert, conference, sports and theatre as *examples*. Use exactly those four, or add
-  more? Also: a PostgreSQL enum (changing the list needs a migration) or a text column checked by
-  Zod and a CHECK constraint? This draft assumes a Prisma enum, which maps to a PostgreSQL enum.
+- **Q-D1. Decided (D9, D13):** `DECIMAL(10,2)`, currency INR. See the database design for an
+  open point on the precision of booking totals.
+- **Q-D2. Decided (D10, D12):** concert, conference, sports, theatre. How the set is enforced (a
+  PostgreSQL enum or a CHECK constraint) is in the database design for review.
 - **Q-D3.** Should events also store total capacity? The brief only asks for seats available, so
   "sold X of Y" can't be shown without it.
 - **Q-D4.** Store `cancelledAt` on bookings? Not required, but useful for auditing.
 - **Q-D5.** Does registration collect a name, or only email and password?
-- **Q-D6.** How prices travel over JSON: decimal string or number (section 7).
+- **Q-D6. Decided (D13):** decimal strings.
 - **Q-D7.** Does the seed script also create sample events for reviewers?
 
 ### Repository and process
