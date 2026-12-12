@@ -9,10 +9,10 @@ CI runs the same suites on every push and uploads the HTML coverage and Playwrig
 | Suite | Runner | Tests | Result |
 |---|---|---|---|
 | Backend unit (services, config, clock) | Vitest | 46 | All pass |
-| Backend integration (API over HTTP, schema constraints, concurrency) against a real PostgreSQL | Vitest + Supertest | 111 | All pass |
+| Backend integration (API over HTTP, schema constraints, concurrency) against a real PostgreSQL | Vitest + Supertest | 112 | All pass |
 | Frontend (rules, API client, pages and dialogs) | Vitest + React Testing Library | 29 | All pass |
 | End-to-end journeys (real browser, frontend, API and database) | Playwright | 5 | All pass |
-| **Total** | | **191** | **All pass** |
+| **Total** | | **192** | **All pass** |
 
 ## Coverage
 
@@ -53,5 +53,6 @@ prove, and were checked by hand on a scratch database (database design §7.8).
 ```bash
 docker compose up -d
 npm run test:coverage   # backend and frontend, with coverage (HTML in */coverage/index.html)
+npx -w frontend playwright install chromium   # once
 npm run e2e             # Playwright journeys (HTML report in frontend/playwright-report/)
 ```

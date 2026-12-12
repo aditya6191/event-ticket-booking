@@ -42,12 +42,13 @@ get the pinned Node version. `npm install` refuses to run on any other Node or n
 # 1. Use the pinned Node version
 nvm use
 
-# 2. Install dependencies exactly as locked
-npm ci
-
-# 3. Create local environment files from the committed templates
+# 2. Create local environment files from the committed templates
+#    (Windows PowerShell: Copy-Item works the same way, with backslashes)
 cp backend/.env.example backend/.env
 cp backend/.env.test.example backend/.env.test
+
+# 3. Install dependencies exactly as locked (also generates the Prisma client)
+npm ci
 
 # 4. Start PostgreSQL (development and test databases)
 docker compose up -d
@@ -86,17 +87,17 @@ docker compose down -v   # remove it and its data; the next "up" recreates both 
 
 Run from the repository root:
 
-| Command                        | What it does                                                       |
-| ------------------------------ | ------------------------------------------------------------------ |
-| `npm test`                     | Backend unit and integration tests, then frontend tests            |
-| `npm run test:coverage`        | The same, with coverage reports                                    |
-| `npm run e2e`                  | Playwright journeys (prepares the test database first)             |
-| `npm run typecheck`            | TypeScript strict type check of both packages                      |
-| `npm run lint`                 | ESLint with type-aware TypeScript rules                            |
-| `npm run format:check`         | Prettier check (`npm run format` to fix)                           |
-| `npm run test:unit -w backend` | Backend unit tests only (no database needed)                       |
-| `npm run build -w backend`     | Compile the API to `backend/dist` (`npm start -w backend` runs it) |
-| `npm run build -w frontend`    | Production build of the frontend to `frontend/dist`                |
+| Command                        | What it does                                                                                                                               |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `npm test`                     | Backend unit and integration tests, then frontend tests                                                                                    |
+| `npm run test:coverage`        | The same, with coverage reports                                                                                                            |
+| `npm run e2e`                  | Playwright journeys (prepares the test database first). The first time, install the browser: `npx -w frontend playwright install chromium` |
+| `npm run typecheck`            | TypeScript strict type check of both packages                                                                                              |
+| `npm run lint`                 | ESLint with type-aware TypeScript rules                                                                                                    |
+| `npm run format:check`         | Prettier check (`npm run format` to fix)                                                                                                   |
+| `npm run test:unit -w backend` | Backend unit tests only (no database needed)                                                                                               |
+| `npm run build -w backend`     | Compile the API to `backend/dist` (`npm start -w backend` runs it)                                                                         |
+| `npm run build -w frontend`    | Production build of the frontend to `frontend/dist`                                                                                        |
 
 ### Environment variables (`backend/.env`)
 
@@ -118,7 +119,7 @@ the right reason, then a `feat:` commit that makes it pass. The scenarios for ea
 
 | Suite                                        | Tests | Coverage (statements) |
 | -------------------------------------------- | ----- | --------------------- |
-| Backend unit + integration (real PostgreSQL) | 157   | 94.4%                 |
+| Backend unit + integration (real PostgreSQL) | 158   | 94.4%                 |
 | Frontend (React Testing Library)             | 29    | 85.5%                 |
 | End-to-end (Playwright)                      | 5     |                       |
 
