@@ -1,0 +1,34 @@
+// ESLint flat config, shared by every package in the workspace.
+import js from '@eslint/js';
+import { defineConfig, globalIgnores } from 'eslint/config';
+import prettier from 'eslint-config-prettier';
+import globals from 'globals';
+import tseslint from 'typescript-eslint';
+
+export default defineConfig(
+  // Generated output, hand-written docs and exported AI histories are never linted.
+  globalIgnores(['**/dist/', '**/coverage/', 'docs/', 'prompts/']),
+
+  // ESLint's recommended JavaScript rules.
+  js.configs.recommended,
+
+  // TypeScript rules that use type information, e.g. no-floating-promises catches an
+  // async call whose rejection would otherwise be silently lost.
+  tseslint.configs.recommendedTypeChecked,
+  {
+    languageOptions: {
+      globals: globals.node,
+      parserOptions: {
+        // Finds the nearest tsconfig.json for each file, e.g. backend/tsconfig.json.
+        projectService: true,
+        tsconfigRootDir: import.meta.dirname,
+      },
+    },
+  },
+
+  // Plain JavaScript config files aren't part of any TypeScript project.
+  { files: ['**/*.js'], extends: [tseslint.configs.disableTypeChecked] },
+
+  // Last: turn off every rule that would conflict with Prettier's formatting.
+  prettier,
+);
