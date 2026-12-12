@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Proposal for review. Nothing here is set up yet. Questions are numbered **W-Q1** onwards (section 9). |
+| **Status** | Agreed (2026-12-12): decisions D30 to D37 in the architecture decision log. Set-up starts with [slice 0](plans/slice-0.md) once aditya approves that plan. One small question remains (W-Q9). |
 | **Owner** | aditya |
 | **Related** | [Architecture](architecture.md) §10 (testing strategy), [Database design](database-design.md) §11 (planned integration tests) |
 
@@ -30,16 +30,19 @@ the history itself shows how the project was built.
 
 ### 2.1 For each behaviour
 
-1. **Scenarios first (aditya).** Before a slice starts, aditya confirms its scenarios: inputs,
-   expected outcome, error cases. Claude drafts them from the brief and this design as a short
-   Given/When/Then list in the chat; aditya edits or approves. Nothing is coded before that.
+1. **Scenarios first (aditya).** Before a slice starts, Claude drafts its scenarios (inputs,
+   expected outcome, error cases, and why each one matters) from the brief and this design in
+   **`docs/specs/<slice>.md`** (D33). aditya edits or approves them, and the approved file is committed
+   before the first red commit, so the repository records what is tested and why. Nothing is coded
+   before that. A spec file also records the slice's API-level answers (D35).
 2. **Red.** Write the tests for one behaviour. Run them and see them fail **for the right reason**
    (an assertion failing, not a typo). Commit: `test(bookings): ...`.
 3. **Green.** Write the least code that makes them pass. Run the whole affected suite. Commit:
    `feat(bookings): ...`.
 4. **Refactor.** Clean up names, duplication and structure with all tests still green. Commit:
-   `refactor(bookings): ...`. Skip this commit when there's genuinely nothing to improve. An empty
-   refactor commit would be dishonest history.
+   `refactor(bookings): ...`. **Only when there is something real to improve (D33).** Many cycles
+   will be red then green with no refactor commit, and that's fine: the history should show how the
+   code was actually developed, not a performed ritual.
 
 ### 2.2 What a valid "red" looks like in TypeScript (Proposed)
 
@@ -69,13 +72,13 @@ Each slice is one branch and one PR (§5).
 
 | # | Slice | Notes |
 |---|---|---|
-| 0 | Scaffolding | Backend and frontend skeletons, TypeScript strict mode, Docker Compose with dev and test databases, `.env.example`. `chore:`/`build:` commits only. |
+| 0 | Scaffolding | Repository tooling, backend package, TypeScript strict mode, Prettier, ESLint, Docker Compose with dev and test databases, `.env.example`, CI. No application code. See the [slice 0 plan](plans/slice-0.md). |
 | 1 | Test infrastructure | App factory for Supertest, test database setup and cleanup, controllable clock, data builders, one smoke test per runner. |
 | 2 | Database schema | Constraint tests first (IT-17, red), then the Prisma schema and migration with CHECKs (green). |
 | 3 | Users and auth | Register (name, normalised email), login, JWT middleware, role guard, admin seed script. |
 | 4 | Events | Create, list upcoming, search, update (no seats), delete (409 with bookings), add seats. |
 | 5 | Bookings | Book, my bookings, cancel, and the concurrency integration tests (IT-1 to IT-11). |
-| 6 | Frontend | Auth pages, event list and search, booking dialog, My Bookings, admin screens. |
+| 6 | Frontend | Vite + React + Tailwind scaffold first, then auth pages, event list and search, booking dialog, My Bookings, admin screens. |
 | 7 | End-to-end | Playwright journeys from architecture §10.2. |
 | 8 | Delivery | README, screenshots, test report, "My AI Usage", `prompts/`. |
 
@@ -124,16 +127,17 @@ database whose name ends in `_test`, so it can never truncate development data.
   in the future or past, since the browser can't use the controllable clock) and the built frontend,
   then runs the journeys.
 
-### 3.5 Coverage and the test report (needs W-Q3)
+### 3.5 Coverage and the test report (Decided, D31)
 
-The brief asks for a test report. Proposed: `@vitest/coverage-v8` for coverage (a new dev
-dependency, so it needs approval), Vitest's JUnit or HTML reporter, and Playwright's HTML report. At
-delivery, a summary goes in the README and the generated report goes in `docs/test-report/`.
+`@vitest/coverage-v8` for coverage, Vitest's JUnit and HTML reporters, and Playwright's HTML report.
+CI publishes them as build artefacts on every PR. At delivery, a summary goes in the README and the
+generated report goes in `docs/test-report/`.
 
-### 3.6 Lint and formatting (needs W-Q4)
+### 3.6 Lint, formatting and CI (Decided, D31)
 
-Clean code is assessed, and consistent formatting makes diffs readable. Neither ESLint nor Prettier
-is in the approved stack yet. Until decided, `tsc --strict` is the only static check.
+ESLint with typescript-eslint and Prettier, plus `tsc --strict`. GitHub Actions runs format check,
+lint, type check and every test suite on each push to a PR. Details and the order they're added in
+are in the [slice 0 plan](plans/slice-0.md).
 
 ---
 
@@ -155,13 +159,15 @@ is in the approved stack yet. Until decided, `tsc --strict` is the only static c
 - **One branch and one PR per slice.** Names follow the type: `feat/auth`, `feat/bookings`,
   `chore/scaffolding`, `docs/...`. Branches Claude pushes from this environment are named
   `claude/...`, which can't be changed from here. The PR title carries the readable name.
-- **Merge with a merge commit, never squash.** Squash merging collapses a branch into one commit
-  and would erase the Red-Green-Refactor history the brief looks for. Rebase-merging also keeps the
-  commits; a merge commit additionally keeps each slice grouped. **Recommended: merge commits
-  only**, with squash merging switched off in the repository settings (W-Q5).
+- **Merge with a merge commit, never squash (D30).** Squash merging collapses a branch into one
+  commit and would erase the Red-Green-Refactor history the brief looks for. A merge commit keeps
+  every commit and groups each slice. Squash merging should be switched off in the repository
+  settings.
 - **aditya merges.** Claude opens PRs and keeps them green, but never merges.
-- **Pending setup:** the repository's default branch is still the docs branch. It needs switching
-  to `main` in GitHub settings before slice 0.
+- **Done:** the default branch is `main`.
+- **Lesson from the history fix:** force-pushing `main` automatically closed the first docs PR
+  (GitHub closes a PR whose base no longer shares history with it, and it can't be reopened). Its
+  content moved to a new PR unchanged. Rewriting `main` again should be avoided once work is merged.
 
 ---
 
@@ -211,12 +217,29 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 - **Commits aditya writes without AI** have no trailer, so the history stays honest both ways.
 - **Several tools, several trailers**, one line each.
 
-### 7.2 The trailer text (needs W-Q1)
+### 7.2 The trailer text (Decided, D32)
 
 The brief's example (`Co-authored-by: AI Tool Name <AI@users.noreply.github.com>`) is a template.
-The commits on PR 1 use `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, followed by a
-`Claude-Session:` link that this environment adds. Git treats the trailer key case-insensitively,
-and GitHub shows co-authors from either spelling.
+
+- **Claude:** `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, followed by a
+  `Claude-Session:` link that this environment adds. Git treats the trailer key
+  case-insensitively, and GitHub shows co-authors from either spelling.
+- **ChatGPT:** every commit ChatGPT contributed to also gets a ChatGPT trailer, and the body says
+  what it contributed. Claude can't see ChatGPT conversations, so aditya says which work involved
+  ChatGPT. Exact text: W-Q9.
+
+Example of a commit both tools contributed to:
+
+```
+docs(specs): add booking scenarios
+
+Scenarios drafted with Claude from the approved design; ChatGPT
+suggested the boundary cases for exactly-at-start-time bookings.
+
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Co-authored-by: ChatGPT <noreply@openai.com>
+```
 
 ### 7.3 Checking it
 
@@ -230,12 +253,12 @@ git log main..HEAD --format='%h %s%n    %(trailers:key=Co-authored-by,valueonly)
 A `commit-msg` hook could enforce this automatically, but that is extra tooling and isn't proposed
 unless you want it.
 
-### 7.4 The repository's first commit (needs W-Q2)
+### 7.4 The repository's first commit (Done)
 
-The placeholder README commit on `main` was created by Claude but has no trailer. Fixing it means
-amending that commit and force-pushing `main`, then rebuilding PR 1's branch on top. Auto mode
-blocked this earlier because it rewrites published history, so it needs your explicit approval. It
-is safe now, while nothing but PR 1 depends on `main`, and gets harder with every merge.
+The placeholder README commit on `main` was amended to add the Claude trailer (same files, same
+author date) and pushed with `--force-with-lease`, after checking that `main` held only that commit
+and no other branch, PR review or comment depended on it. Every commit in the repository now
+carries the trailer.
 
 ---
 
@@ -245,10 +268,10 @@ is safe now, while nothing but PR 1 depends on `main`, and gets harder with ever
   summaries or edits. Only credentials, personal information and local file paths may be redacted.
   That includes the architecture sessions that produced these documents, the project's
   coordinator chat, and every implementation session.
-- **Export at each milestone (Proposed), not only at the end.** Old sessions can expire or be
-  archived. Exporting after each merged slice means nothing is lost. If a tool can't export, paste
-  a complete copy of the conversation into a file in `prompts/` named after the tool, as the brief
-  says. This is a step only aditya can do.
+- **aditya preserves the histories throughout the project (D37)**, not only at the end. That
+  includes ChatGPT conversations. Old sessions can expire or be archived, so exporting after each
+  merged slice means nothing is lost. If a tool can't export, paste a complete copy of the
+  conversation into a file in `prompts/` named after the tool, as the brief says.
 - **Privacy:** the repository is **public**. Anything in `prompts/` will be readable by anyone, so
   check exports for credentials or personal details before committing (redaction is allowed).
 - **README "My AI Usage"** is started in slice 0 and kept up to date as each slice merges, so the
@@ -256,19 +279,19 @@ is safe now, while nothing but PR 1 depends on `main`, and gets harder with ever
 
 ---
 
-## 9. Decisions needed before slice 0
+## 9. Decisions
 
-| # | Question | Options | Recommendation |
-|---|---|---|---|
-| **W-Q1** | Exact AI trailer text | (a) keep `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` (names the tool and model) (b) mirror the brief's template literally, e.g. `Co-authored-by: Claude <AI@users.noreply.github.com>` | (a) |
-| **W-Q2** | Fix the missing trailer on the first commit | (a) amend and force-push `main` now, and rebuild PR 1 on top (needs your explicit go-ahead) (b) leave it and mention it in "My AI Usage" | (a), while it's cheap |
-| **W-Q3** | Coverage and test report | (a) `@vitest/coverage-v8` + JUnit/HTML reporters + Playwright HTML report, summary in README (b) console output pasted into the README | (a) |
-| **W-Q4** | Linting and formatting | (a) ESLint (typescript-eslint) + Prettier (b) Prettier only (c) neither, `tsc --strict` only | (a): clean code is assessed, and it catches unused code and unsafe `any` |
-| **W-Q5** | PR merge method | (a) merge commits only, squash disabled (b) rebase-merge | (a) |
-| **W-Q6** | Continuous integration | (a) GitHub Actions running type check and all test suites on every PR, with a PostgreSQL service (b) local runs only | (a): independent proof the tests pass, and a ready-made test report |
-| **W-Q7** | Scenario approval format | (a) Given/When/Then list in the chat, approved before the red commit (b) a `docs/specs/<slice>.md` file committed with the tests | (b): the approved scenarios then live in the repository next to the tests |
-| **W-Q8** | Commit the assessment PDF to `docs/` (architecture Q-R4)? | (a) yes (b) no, since the repository is public | Your call |
+| # | Question | Outcome |
+|---|---|---|
+| W-Q1 | AI trailer text | Keep the Claude trailer; add ChatGPT where it contributed (D32) |
+| W-Q2 | Fix the first commit's trailer | Done (§7.4) |
+| W-Q3 | Coverage and test report | `@vitest/coverage-v8`, JUnit/HTML, Playwright HTML (D31) |
+| W-Q4 | Lint and formatting | ESLint (typescript-eslint) + Prettier (D31) |
+| W-Q5 | Merge method | Merge commits only (D30) |
+| W-Q6 | CI | GitHub Actions (D31) |
+| W-Q7 | Where scenarios live | `docs/specs/<slice>.md` (D33) |
+| W-Q8 | Commit the PDF | No (D34) |
+| **W-Q9** | **Exact ChatGPT trailer, and which existing work it contributed to** | **Open.** Proposed: `Co-authored-by: ChatGPT <noreply@openai.com>`. A `users.noreply.github.com` address is avoided because it could match a real GitHub account. If ChatGPT contributed to any docs already on the open PR, those commits can be amended before merge. |
 
-Still open from the other documents, and not blocking slice 0: DB-Q16 and DB-Q17 (database design
-§12); S6 (environment config: `dotenv` or Node's `--env-file`) and S7 (CORS), architecture §2.1;
-and the API-level questions in architecture §12, to settle at the start of the slice they affect.
+The slice 0 decisions (repository layout, environment loading and tool versions) are in the
+[slice 0 plan](plans/slice-0.md).

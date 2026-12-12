@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | Final draft for review. Model, event-first locking and all decisions up to D27 applied (2026-12-12). Two open questions remain (§12). No Prisma schema or migration will be written until aditya approves this document. |
+| **Status** | **Approved** by aditya (2026-12-12), with decisions up to D29 applied. Implementation follows this document. Changes from here on need aditya's approval and a decision-log entry. |
 | **Owner** | aditya |
 | **Database** | PostgreSQL, accessed through Prisma, schema managed with Prisma Migrate |
-| **Related** | [Architecture](architecture.md) (decision log D1 to D27), [ADR 0001](adr/0001-modular-monolith.md) |
+| **Related** | [Architecture](architecture.md) (decision log D1 to D37), [ADR 0001](adr/0001-modular-monolith.md) |
 
 Labels follow the architecture doc: **Decided** (aditya's call, with its decision number),
 **Proposed** (a suggestion in this draft), **Open** (needs a decision). Open questions in this
@@ -41,6 +41,8 @@ From the assessment brief, plus decisions already taken:
 | PostgreSQL enums, lowercase values | D24 | `user_role`, `event_category`, `booking_status` |
 | Registration collects a name | D26 | `users.name NOT NULL` |
 | At exactly `starts_at` the event has started | D27 | Booking and cancel allowed only while `now < starts_at` |
+| Seats as `bigint`, safe API range, overflow rejected without touching inventory | D28 | `events.seats_available bigint`, §7.5 |
+| 5 second transaction timeout, 503, distinct from business errors | D29 | §7.7 |
 
 ---
 
@@ -99,7 +101,7 @@ erDiagram
         event_category category "concert, conference, sports, theatre"
         timestamptz starts_at "date and time, UTC"
         decimal ticket_price "DECIMAL(10,2), INR, CHECK >= 0"
-        integer seats_available "CHECK >= 0"
+        bigint seats_available "CHECK >= 0"
         timestamptz created_at
         timestamptz updated_at
     }
@@ -166,7 +168,7 @@ the brief's own wording ("confirmed or cancelled", "concert"). Prisma allows low
 | `category` | `event_category` | No | | enum | D12. |
 | `starts_at` | `timestamptz` | No | | | The brief's "date and time". Stored as an absolute instant (UTC). "Has started" means `now >= starts_at`, so at exactly `starts_at` it has started (D27). |
 | `ticket_price` | `DECIMAL(10,2)` | No | | **CHECK** `events_ticket_price_non_negative` (`>= 0`, D17) | Current price in INR. ₹0 allowed (free events). Changing it never affects existing bookings. Max ₹99,999,999.99. |
-| `seats_available` | `integer` | No | | **CHECK** `events_seats_available_non_negative` (`>= 0`) | Remaining tickets. Written only by booking, cancellation and add-seats, always with atomic updates (D16, section 7). Never by `PUT /api/events/:id`. |
+| `seats_available` | `bigint` (D28) | No | | **CHECK** `events_seats_available_non_negative` (`>= 0`) | Remaining tickets. JavaScript `bigint` in the domain, JSON number in the API (safe range, §7.5). Written only by booking, cancellation and add-seats, always with atomic updates (D16, section 7). Never by `PUT /api/events/:id`. |
 | `created_at` | `timestamptz` | No | `now()` | | |
 | `updated_at` | `timestamptz` | No | `now()` | | Prisma `@updatedAt`. |
 
@@ -243,7 +245,7 @@ more than once (D20).
 - **It only changes under the event row lock** (section 7): `- n` on booking, `+ n` on
   cancellation, `+ n` on add-seats, always as relative SQL updates (`seats_available - n`), never by
   writing back a number computed in JavaScript.
-- **It is guarded against `integer` overflow** (section 7.5, approach in DB-Q16).
+- **It is a `bigint`, and the API keeps it within JavaScript's safe integer range** (section 7.5, D28).
 - **The database refuses a negative count** (`CHECK (seats_available >= 0)`), whatever the code does.
 - **Sold out** is simply `seats_available = 0`. No extra flag is stored, so it can't drift.
 - **`PUT /api/events/:id` never writes `seats_available` (D16).** Otherwise an admin submitting a
@@ -327,7 +329,7 @@ invalid requests never take a lock.
 ### 7.2 Booking
 
 ```sql
--- Before the transaction: Zod has checked tickets is an integer, 1 <= tickets <= 2,147,483,647,
+-- Before the transaction: Zod has checked tickets is an integer, 1 <= tickets <= 2,147,483,647 (D28),
 -- and the event id is a UUID.
 
 BEGIN;
@@ -414,42 +416,63 @@ COMMIT;
 ```sql
 BEGIN;
 SELECT id, seats_available FROM events WHERE id = $event_id::uuid FOR UPDATE;   -- 0 rows: 404
-SELECT COALESCE(SUM(tickets), 0) FROM bookings
-WHERE  event_id = $event_id::uuid AND status = 'confirmed';
--- Service: seats_available + confirmed_tickets + $seats > 2,147,483,647 -> reject (DB-Q16)
+-- Service: seats_available + $seats > 9,007,199,254,740,991 -> reject with 422 (D28)
 UPDATE events SET seats_available = seats_available + $seats WHERE id = $event_id::uuid;
 COMMIT;
 ```
 
-### 7.5 Integer overflow on seats
+The check uses only the event's own row, so `events` needs nothing from `bookings` (D28).
 
-`seats_available` is a PostgreSQL `integer` (maximum 2,147,483,647). Going past it raises
-`integer out of range` (SQLSTATE `22003`, reproduced in 7.8). Three places could push it up:
+### 7.5 Seat counts: `bigint`, safe API range and overflow (D28)
 
-| Path | How overflow is prevented |
-|---|---|
-| Create event | Zod limits the initial seats to `0 ..= 2,147,483,647`. |
-| Add seats | Zod limits the input to `1 ..= 2,147,483,647`. Under the lock, the service also rejects the request if `seats_available + confirmed tickets + seats` would exceed the maximum (recommended option for DB-Q16, see below). |
-| Cancel (restore seats) | Can't overflow if the add-seats rule holds. |
+**Decision:** `events.seats_available` is a PostgreSQL **`bigint`** (maximum
+9,223,372,036,854,775,807) instead of `integer`. `bookings.tickets` stays `integer`. This keeps
+the modules independent: nothing has to count confirmed tickets across the `events`/`bookings`
+boundary to prevent overflow.
 
-**Why the add-seats check counts confirmed tickets.** Booking and cancelling only move tickets
-between "available" and "confirmed", so `seats_available + confirmed tickets` (the event's
-*inventory*) never changes except through create and add-seats. If add-seats keeps the inventory
-within the integer range, restoring seats on cancel can never overflow. Checking only
-`seats_available + seats` isn't enough: book 1,000 seats, add seats up to the maximum, then cancel the
-booking, and the restore overflows. The sum is cheap thanks to `bookings_event_id_idx`, and it is
-consistent because the event lock blocks bookings and cancellations for that event while it runs.
+**Safe range for API values.** JavaScript numbers are exact only up to `Number.MAX_SAFE_INTEGER`
+(9,007,199,254,740,991, about 9 × 10^15). Every seat or ticket count the API accepts or returns stays
+within that range:
 
-**Module boundary cost.** Seats belong to `events`, but confirmed tickets belong to `bookings`. The
-sum can't be read by the events repository without breaking the rule that a module never reads
-another module's tables. Under option (a) of DB-Q16 the events service would receive a small
-`ConfirmedTicketsCounter` interface in its constructor, defined by `events` and implemented by
-`bookings`, wired in the composition root. That avoids an import cycle, but it is a dependency
-between the modules, which D11 deliberately avoided for deletion. That trade-off is why DB-Q16 is
-still open.
+| Value | Direction | Allowed range | Enforced by |
+|---|---|---|---|
+| `tickets` (book) | in | integer, 1 to 2,147,483,647 | Zod (400) |
+| `seatsAvailable` (create event) | in | integer, 0 to 2,147,483,647 | Zod (400) |
+| `seats` (add seats) | in | integer, 1 to 2,147,483,647 | Zod (400) |
+| `seatsAvailable` after add-seats | stored | at most 9,007,199,254,740,991 | Service check under the lock (422) |
+| `seatsAvailable` | out | JSON number, 0 to 9,007,199,254,740,991 | Response mapper (see below) |
 
-If the invariant is ever broken by a bug, the database still refuses the overflow (`22003`) and the
-transaction rolls back. That surfaces as a logged 500, not as silent corruption.
+Inputs are capped at the `integer` range on purpose. A JSON number larger than
+`Number.MAX_SAFE_INTEGER` is already rounded by `JSON.parse` before Zod sees it, so a cap well below
+that guarantees every accepted input is exactly what the client sent.
+
+**Handling overflow without touching inventory.**
+
+- **Add seats:** under the event lock, the service rejects the request with **422** if the result
+  would exceed `Number.MAX_SAFE_INTEGER`. Nothing has been written yet, so the transaction rolls back
+  and seats are unchanged (IT-10).
+- **Book:** only decreases the count, so it can't overflow.
+- **Cancel:** restores at most the booking's tickets (2,147,483,647 or fewer). Seats can then end
+  slightly above the safe range only if an event already sits within one booking of
+  `Number.MAX_SAFE_INTEGER`, which takes over four million maximum-size add-seats requests. Even then
+  the database is correct (`bigint` has huge headroom). The response mapper refuses to send an unsafe
+  number and returns a logged 500 instead of a wrong value. This edge case is accepted and documented,
+  not designed around.
+- **Database safety net:** if `bigint` itself ever overflowed, PostgreSQL raises SQLSTATE `22003`
+  and the transaction rolls back, so inventory can't be corrupted.
+
+**`BigInt` in Prisma and JavaScript.**
+
+- Prisma maps `BigInt` columns to JavaScript **`bigint`** values, both in normal queries and in
+  `$queryRaw` results (to be pinned by a repository test).
+- **`JSON.stringify` throws on `bigint`.** The app does **not** patch `BigInt.prototype.toJSON`
+  globally. That hack hides the conversion and silently applies everywhere. Instead, each module's
+  response mapper converts explicitly with a small shared `toSafeNumber(value: bigint): number`
+  helper, which throws if the value is outside the safe range.
+- **Inside the domain, seats stay `bigint`.** Comparisons and arithmetic use `bigint`
+  (`event.seatsAvailable >= BigInt(tickets)`). TypeScript rejects mixing `bigint` and `number`, so a
+  missing conversion is a compile error, not a runtime bug.
+- **Prisma writes:** `decrement` and `increment` take `BigInt(tickets)` or `BigInt(seats)`.
 
 ### 7.6 Raw SQL with Prisma (parameterised), and `updated_at`
 
@@ -502,9 +525,26 @@ expected to deadlock each other. Operations on *different* events never wait on 
 point: it is what makes the checks reliable. The cost is small because each transaction is a few
 short statements.
 
-**Lock wait limit (DB-Q17).** If something holds an event lock for too long, waiting requests
-should fail cleanly rather than hang. Prisma's interactive transactions have a `timeout` (default
-5 seconds) after which the transaction is rolled back. Options are in DB-Q17.
+**Transaction timeout (D29).** Every interactive transaction is started with an explicit
+`timeout: 5000` (5 seconds, Prisma's default, written out so it's visible in the code). If the
+transaction hasn't finished by then, for example because it waited too long for an event lock,
+Prisma rolls it back. Nothing is committed, so inventory and bookings are unchanged. The API returns
+**503 Service Unavailable** with error code `SERVICE_BUSY` and a `Retry-After: 1` header (proposed),
+so clients know to try again. Failing to get a connection within `maxWait` (Prisma's default of
+2 seconds) is treated the same way.
+
+**Timeouts are kept separate from business-rule failures:**
+
+| Failure | Raised by | Type in the code | HTTP |
+|---|---|---|---|
+| Event started, not enough seats, already cancelled, total too large, seat limit | The service, after validating under the lock | `DomainError` subclasses | 4xx (404, 403, 409/422) |
+| Transaction timed out or couldn't start | Prisma (`P2028`, transaction API error) | Translated by the shared transaction helper into `TransactionTimeoutError` | 503 |
+| Anything else | | Unknown | 500, logged |
+
+The error middleware checks `DomainError` first, then `TransactionTimeoutError`, then falls back to
+500. A business error thrown inside the transaction rolls it back and reaches the middleware
+unchanged, so it can never be reported as a timeout, and a timeout can never look like a business
+rule failure. IT-19 checks both directions.
 
 ### 7.8 Verification so far (scratch PostgreSQL 16)
 
@@ -524,7 +564,7 @@ but it backs the claims above.
 | Same, with the time captured before waiting for the lock | **Unsafe:** cancel committed after the event started |
 | Same, with PostgreSQL `now()` (transaction start time) | **Unsafe:** cancel committed after the event started |
 | CHECK constraints | Wrong total, `cancelled` without `cancelled_at`, negative seats: all rejected. ₹199,999,999.98 fits in `DECIMAL(12,2)` |
-| Overflow | `integer` past 2,147,483,647 and a total past `DECIMAL(12,2)` both raise SQLSTATE `22003` |
+| Overflow | `integer` past 2,147,483,647 and a total past `DECIMAL(12,2)` both raise SQLSTATE `22003` (seats have since moved to `bigint`, D28) |
 | `ON DELETE RESTRICT` with only a cancelled booking | Delete rejected |
 
 ### 7.9 Mapping database errors to API errors
@@ -537,7 +577,7 @@ mapping is precise and doesn't rely on parsing messages:
 | Unique violation | `P2002` | `events_code_key` | 409, duplicate event code |
 | Unique violation | `P2002` | `users_email_key` | 409, email already registered |
 | Foreign key violation on delete | `P2003` | `bookings_event_id_fkey` | 409, event has bookings (D11) |
-| Transaction timed out | `P2028` | | See DB-Q17 |
+| Transaction timed out or couldn't start | `P2028` | | 503 `SERVICE_BUSY` (D29) |
 | CHECK violation or overflow | raw database error | `*_non_negative`, `*_positive`, `*_matches`, `22003` | 500 and logged. Validation should have prevented it, so this means a bug. |
 
 The Prisma codes and error shapes are taken from Prisma's documentation and **haven't been tested
@@ -572,6 +612,7 @@ yet**. Repository integration tests will pin each one.
 - **IDs are native `uuid` columns** (`@db.Uuid`) generated by Prisma (`@default(uuid())`, D19).
 - **Money is `@db.Decimal(10, 2)`**, except `bookings.total_price`, which is `@db.Decimal(12, 2)` (D13, D14).
 - **Enums are PostgreSQL enums with lowercase values** (D24).
+- **`bigint` columns are `BigInt` in Prisma** and `bigint` in TypeScript, converted to JSON numbers only by `toSafeNumber` in response mappers (D28). No global `BigInt.prototype.toJSON` patch.
 - **Constraint names are explicit** and follow `table_column_kind`, so error mapping (7.9) can use them.
 - **CHECK constraints** are added by editing the SQL of the Prisma Migrate migration, because
   Prisma's schema language can't declare them. A test proves each one exists.
@@ -601,7 +642,7 @@ yet**. Repository integration tests will pin each one.
 | Cancel: owner only | `user_id` condition in the cancel `UPDATE` | Checks `user_id` before the transaction |
 | Cancel: before the event starts | — | `now >= starts_at` under the event lock, with a fresh `now` (D21, D27) |
 | Cancel: returns tickets, not twice | Conditional status update | Re-reads status under the event lock |
-| Seats never overflow | `integer` range (`22003`) | Zod bounds, inventory check on add-seats (DB-Q16) |
+| Seat counts stay in the safe range | `bigint` column, `22003` as a last resort | Zod input bounds, add-seats limit under the lock, `toSafeNumber` on output (D28) |
 | Event with bookings can't be deleted | `bookings_event_id_fkey` `RESTRICT` (D11) | Maps the error to 409 |
 
 ---
@@ -624,7 +665,9 @@ The concrete acceptance criteria for each are aditya's to confirm.
 | IT-7 | Delete an event with only a cancelled booking | 409; event and booking still exist |
 | IT-8 | Delete an event while a booking for it is in progress | Either the booking fails as not found, or the delete fails with 409. Never a booking for a missing event |
 | IT-9 | Booking whose total exceeds `DECIMAL(12,2)` | 422; seats unchanged; no booking row |
-| IT-10 | Add seats that would push inventory past 2,147,483,647 | Rejected; seats unchanged (pending DB-Q16) |
+| IT-10 | Add seats that would push `seats_available` past 9,007,199,254,740,991 (event seeded near the limit) | 422; seats unchanged |
+| IT-10b | Inputs out of range: `tickets` or `seats` of 0, 2,147,483,648, 1.5, `"5"`, or 1e20 | 400; nothing changes |
+| IT-10c | An event with more than 2,147,483,647 seats is listed and booked | Correct JSON number in responses; no `BigInt` serialisation error |
 | IT-11 | Cancel someone else's booking | Rejected; status and seats unchanged |
 | IT-12 | Event created with a `+05:30` start time | Read back as the same instant in UTC; a time with no offset is rejected |
 | IT-13 | Malicious strings as ids (e.g. `'1; DROP TABLE events'`) | Rejected as invalid ids or not found; tables untouched |
@@ -633,25 +676,20 @@ The concrete acceptance criteria for each are aditya's to confirm.
 | IT-16 | Create event `" conf-26 "`, then create or update another event to `CONF-26` | Stored as `CONF-26`; the duplicate is 409 on both create and update |
 | IT-17 | Each CHECK and FK constraint, by writing an invalid row directly | Database rejects it (proves the migration contains it) |
 | IT-18 | `PUT /api/events/:id` with a `seatsAvailable` field | Rejected or ignored per Q-E7; seats unchanged |
-| IT-19 | A request waiting past the transaction timeout | Clean error per DB-Q17; nothing changed |
+| IT-19 | A request waits past the 5 s transaction timeout because the test holds the event lock | 503 `SERVICE_BUSY`; nothing changed. A business rule failure in the same set-up (event already started) still returns its own 4xx, not 503 |
 
 ---
 
 ## 12. Open questions for this design
 
-Answered since the last draft: DB-Q11 and DB-Q14 (D22), DB-Q12 (D23), DB-Q6 and DB-Q7 (D24),
-DB-Q15 (D25), Q-D5 (D26), Q-B2 (D27), DB-Q13 (superseded by D21).
+**None.** The last two were answered: DB-Q16 by D28 (`bigint` seats, safe API range) and DB-Q17 by
+D29 (5 second timeout, 503). Earlier answers: DB-Q11 and DB-Q14 (D22), DB-Q12 (D23), DB-Q6 and DB-Q7
+(D24), DB-Q15 (D25), Q-D5 (D26), Q-B2 (D27), DB-Q13 (superseded by D21).
 
-Two database decisions genuinely remain. Everything else in this document is decided.
+Small defaults that will be pinned by tests when implemented, not decisions:
 
-| # | Question | Options | Recommendation |
-|---|---|---|---|
-| **DB-Q16** | How to stop seat counts overflowing `integer` | (a) add-seats checks `seats_available + confirmed tickets + seats <= 2,147,483,647` under the lock, via an injected `ConfirmedTicketsCounter` (7.5) (b) make `seats_available` a `bigint` and bound each input to the `integer` range with Zod, so overflow would need billions of add-seats calls; Prisma returns `bigint` as JavaScript `BigInt`, which the repository must convert for JSON (c) a business maximum on seats per event, a new business rule | (a): exact and provable, at the cost of one injected interface between `bookings` and `events`. Choose (b) if you'd rather keep the modules fully independent. |
-| **DB-Q17** | What happens when a request waits too long for an event lock | (a) Prisma transaction `timeout` of 5 s (the default), mapped to **503** "busy, try again" (b) also `SET LOCAL lock_timeout` (e.g. 3 s), so the lock wait fails first with its own error (c) no limit | (a): one setting, no raw SQL |
-
-Small items with a proposed default, not blocking:
-
-- **Name rules (D26):** required, trimmed, non-empty, maximum length to be set in the Zod schema.
-  Proposed: 100 characters.
-- **Lock mode:** `FOR UPDATE` is used rather than the weaker `FOR NO KEY UPDATE`. Both work here.
-  `FOR UPDATE` is the familiar one and easier to explain.
+- **Name rules (D26):** required, trimmed, non-empty, maximum 100 characters in the Zod schema.
+- **Lock mode:** `FOR UPDATE` rather than the weaker `FOR NO KEY UPDATE`. Both work here;
+  `FOR UPDATE` is the familiar one.
+- **Prisma error codes and raw-query result types:** taken from Prisma's documentation, confirmed by
+  repository integration tests.

@@ -50,6 +50,16 @@ Decisions made by aditya after the first review (2026-12-12). Each links to the 
 | D25 | **No composite `(category, starts_at)` index** for now. Add it later only if needed. | [database design §5](database-design.md) |
 | D26 | **Registration collects the user's name.** | §9.1, [database design §4.2](database-design.md) |
 | D27 | **At exactly `starts_at` the event has started:** neither booking nor cancellation is allowed. | §12 (Q-B2), [database design §8](database-design.md) |
+| D28 | **`events.seats_available` is `bigint`**, so preventing overflow needs no dependency between modules. Seat and ticket inputs are integers from 1 (0 for initial seats) to 2,147,483,647; stored seats are kept within `Number.MAX_SAFE_INTEGER` by a 422 on add-seats; `bigint` is converted explicitly in response mappers, never by a global `toJSON` patch. Overflow never changes inventory. | [database design §7.5](database-design.md) |
+| D29 | **Transactions time out after 5 seconds** (explicit Prisma `timeout: 5000`) and return **503 `SERVICE_BUSY`**. Timeouts are a separate error type from business-rule violations. | §6.3, §11, [database design §7.7](database-design.md) |
+| D30 | **PRs are merged with merge commits, never squashed**, to keep the TDD history. | [development workflow §5](development-workflow.md) |
+| D31 | Approved tooling: **`@vitest/coverage-v8`** with JUnit/HTML reporters and Playwright's HTML report, **ESLint (typescript-eslint) + Prettier**, **GitHub Actions CI**. | §2, [development workflow §3](development-workflow.md) |
+| D32 | Keep the existing **Claude co-author trailer**, and add a **ChatGPT** co-author trailer to every commit ChatGPT contributed to. | [development workflow §7](development-workflow.md) |
+| D33 | Approved test scenarios live in **`docs/specs/`**. **No refactor commits just to show a cycle:** the history reflects what actually happened. | [development workflow §2](development-workflow.md) |
+| D34 | **The assessment PDF is not committed** (the repository is public). | §12 (Q-R4) |
+| D35 | **API-level open questions are settled at the start of the slice they affect**, not up front. | §12 |
+| D36 | **The database design is approved.** | [database design](database-design.md) |
+| D37 | aditya preserves the complete AI conversation histories throughout the project, not only at the end. | [development workflow §8](development-workflow.md) |
 
 ---
 
@@ -120,7 +130,9 @@ theatre), date and time, ticket price, seats available.
 | Authentication | JWT (token-based), bcrypt (password hashing) |
 | Validation | Zod (request validation) |
 | Frontend routing | React Router |
-| Testing | Vitest (unit and integration), Supertest (HTTP API tests), React Testing Library (components), Playwright (end-to-end) |
+| Testing | Vitest (unit and integration), Supertest (HTTP API tests), React Testing Library (components), Playwright (end-to-end), `@vitest/coverage-v8` (coverage) |
+| Code quality | TypeScript strict mode, ESLint (typescript-eslint), Prettier |
+| CI | GitHub Actions |
 | Local database | PostgreSQL in Docker Compose |
 
 The brief's constraints are met: Node/TypeScript with Express, a real (not in-memory) database, JWT
@@ -136,9 +148,9 @@ marked Open will be added without approval.**
 | S1 | Client-side routing | Login, Register, Events, My Bookings and Admin are separate screens in an SPA | **Decided (D7):** React Router |
 | S2 | Request validation | Every endpoint must reject bad input with a clear error | **Decided (D7):** Zod. Schemas live in each module's `*.validation.ts` and are called from the controller, so services receive already-validated input |
 | S3 | React component tests | Vitest runs them, but rendering and querying components needs a helper | **Decided (D7):** React Testing Library (it needs a DOM environment such as jsdom, which comes with it in practice; flagged so it is not a surprise) |
-| S4 | Coverage and test report | The brief asks for a test report and high coverage | **Open (W-Q3 in [development workflow](development-workflow.md)):** (a) `@vitest/coverage-v8` plus a Vitest reporter (HTML or JUnit) (b) paste console output into the README |
+| S4 | Coverage and test report | The brief asks for a test report and high coverage | **Decided (D31):** `@vitest/coverage-v8`, Vitest JUnit/HTML reporters, Playwright HTML report |
 | S5 | Local PostgreSQL | Dev and integration tests need a running database | **Decided (D7):** Docker Compose |
-| S6 | Environment config | DB URL, JWT secret, token lifetime | **Open:** (a) `dotenv` (b) Node's built-in `--env-file` flag (Node 20.6+), no dependency |
+| S6 | Environment config | DB URL, JWT secret, token lifetime | **Open, proposed in the [slice 0 plan](plans/slice-0.md):** (a) `dotenv` (b) Node's built-in `process.loadEnvFile()` / `--env-file`, no dependency. Prisma 7 no longer loads `.env` by itself, so this is needed from the first Prisma command. |
 | S7 | CORS | Only needed if frontend and backend run on different origins in production | **Open:** (a) `cors` package (b) avoid it: Vite dev proxy locally, and serve the built SPA from Express or the same domain in production |
 
 ---
@@ -173,7 +185,7 @@ A single Git repository with two independent packages. No monorepo tooling, each
 └── README.md
 ```
 
-**Open (Q-R1):** two separate packages (above) or npm workspaces with a shared root `package.json`?
+**Open (Q-R1), proposed in the [slice 0 plan](plans/slice-0.md):** two separate packages (above) or npm workspaces with a shared root `package.json`?
 Workspaces would let the frontend import shared API types, but adds setup. The simpler option is
 proposed.
 
@@ -377,7 +389,7 @@ Errors always use one shape, so the frontend can show a clear message for any fa
 | Duplicate event code, duplicate email | 409 |
 | Business rule broken on valid input (not enough seats, event already started, already cancelled) | 409 or 422, see Q-A1 |
 | Booking total too large for `DECIMAL(12,2)` (D23) | 422 |
-| Request waited too long for an event lock | 503 proposed, see DB-Q17 in the database design |
+| Transaction timed out or couldn't start, e.g. waiting for an event lock (D29) | 503 `SERVICE_BUSY` |
 
 **Open (Q-A1):** use 409 Conflict or 422 Unprocessable Content for business-rule failures? Either is
 defensible. The important part is choosing one and using it everywhere.
@@ -615,7 +627,8 @@ cases are for aditya to define.** The questions in section 12 will add to this l
 | Booking or cancel at exactly `startsAt` is rejected (D27) | ✓ | ✓ | |
 | Total over `DECIMAL(12,2)` gives 422, seats unchanged (D23) | ✓ | ✓ | |
 | Email and event-code normalisation on every path (D22) | ✓ | ✓ | |
-| Seat counts can't overflow (DB-Q16) | ✓ | ✓ | |
+| Seat counts stay in the safe range; overflow rejected with seats unchanged (D28) | ✓ | ✓ | |
+| Transaction timeout gives 503, distinct from business errors (D29) | ✓ | ✓ | |
 | `PUT` cannot change seats available (D16) | ✓ | ✓ | |
 | Total price = unit price × tickets (D15) | ✓ | ✓ (DB check) | |
 | Search by each filter in the brief (D8) | ✓ | ✓ | ✓ |
@@ -644,8 +657,9 @@ waiting for a lock.
 
 - **Errors.** Services throw typed domain errors (`NotFoundError`, `ConflictError`,
   `BusinessRuleError`, `ForbiddenError`, `ValidationError`). One Express error middleware maps them to
-  the status codes and JSON shape in section 6. Unknown errors become 500 with a generic message, and
-  are logged.
+  the status codes and JSON shape in section 6. A transaction timeout is a separate
+  `TransactionTimeoutError` mapped to 503 (D29), checked after domain errors so the two can never be
+  confused. Unknown errors become 500 with a generic message, and are logged.
 - **Configuration.** Read and validated once at startup. The app refuses to start without
   `DATABASE_URL` and `JWT_SECRET`.
 - **Secrets.** `.env` files are git-ignored. A committed `.env.example` documents the variables.
@@ -655,7 +669,9 @@ waiting for a lock.
 
 ## 12. Open questions
 
-These are things the brief does not decide. Implementation will not assume an answer. Questions
+These are things the brief does not decide. Implementation will not assume an answer. **API-level
+questions are settled at the start of the slice they affect (D35)**, as part of that slice's
+scenarios in `docs/specs/`. Questions
 already answered are marked **Decided** with a link to the decision log, so the history stays visible.
 
 ### Modules
@@ -723,11 +739,10 @@ already answered are marked **Decided** with a link to the decision log, so the 
 ### Repository and process
 
 - **Q-R1.** Two separate packages or npm workspaces (section 3.1).
-- **Q-R2.** Automated module-boundary lint rule (section 4.4). Depends on whether ESLint is adopted (W-Q4).
-- **Q-R3.** Stack gaps: S1, S2, S3 and S5 **Decided (D7)**. S4 (coverage and test report), S6 (env
-  config) and S7 (CORS) still open, section 2.1.
-- **Q-R4.** The brief says the submitted repo may be public. Should the assessment PDF itself be
-  committed to `docs/`, or kept out of a public repo?
+- **Q-R2.** Automated module-boundary lint rule (section 4.4). ESLint is adopted (D31), so this can use the built-in `no-restricted-imports` rule. Proposed in the slice 0 plan.
+- **Q-R3.** Stack gaps: S1, S2, S3 and S5 **Decided (D7)**, S4 **Decided (D31)**. S6 (env config)
+  is in the slice 0 plan; S7 (CORS) waits for the frontend slice.
+- **Q-R4. Decided (D34):** the assessment PDF is not committed.
 - **Q-R5.** Deployment (optional brownie points). Not designed here. It would affect S7 (CORS) and
   where the SPA is served from.
 

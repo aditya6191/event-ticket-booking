@@ -131,6 +131,8 @@ src/controllers/  src/services/  src/repositories/  src/routes/
   solves this with the shared schema: the foreign key's `ON DELETE RESTRICT` enforces the rule and
   the events repository maps the database error to a clear API error. The trade-off is that this rule
   lives in the database rather than in a service, so it is proven by integration tests, not unit tests.
+  The same reasoning settled seat overflow (D28): seats are a `bigint` with a range check on the
+  event's own row, rather than counting confirmed tickets across the module boundary.
 - **Shared database coupling.** Passing a transaction handle from `bookings` into `events` ties both
   modules to the same database. That is a conscious trade-off: it is what gives us simple, correct
   transactions. Splitting into services later would require redesigning these operations.
