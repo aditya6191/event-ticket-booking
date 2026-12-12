@@ -1,6 +1,5 @@
 # Runs on every pull request and every push to main.
-# Slice 0 checks formatting and linting. Later slices add the type check, unit tests,
-# integration tests (with a PostgreSQL service), coverage reports, the frontend and Playwright.
+# Checks formatting, linting and types, then runs every test suite.
 name: CI
 
 on:
@@ -19,7 +18,7 @@ concurrency:
 
 jobs:
   checks:
-    name: Format and lint
+    name: Checks and tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -43,3 +42,9 @@ jobs:
 
       - name: Lint
         run: npm run lint
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Tests with coverage
+        run: npm run test:coverage
