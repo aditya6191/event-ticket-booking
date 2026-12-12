@@ -4,7 +4,16 @@ import { formatDateTime, formatPrice } from '../lib/format';
 import { CategoryBadge } from './ui';
 
 /** One event, used on the events page and the admin page with different actions. */
-export function EventCard({ event, actions }: { event: EventItem; actions: ReactNode }) {
+export function EventCard({
+  event,
+  actions,
+  actionsBelow = false,
+}: {
+  event: EventItem;
+  actions: ReactNode;
+  /** Admin cards have several actions, so they get their own row under the price. */
+  actionsBelow?: boolean;
+}) {
   const seats = event.seatsAvailable;
   return (
     <article
@@ -16,7 +25,7 @@ export function EventCard({ event, actions }: { event: EventItem; actions: React
         <span className="font-mono text-xs text-slate-400">{event.code}</span>
       </div>
       <h3 className="mt-3 text-lg font-semibold text-slate-900">{event.name}</h3>
-      <dl className="mt-2 space-y-1 text-sm text-slate-600">
+      <dl className="mt-2 mb-4 space-y-1 text-sm text-slate-600">
         <div>
           <dt className="sr-only">When</dt>
           <dd>{formatDateTime(event.startsAt)}</dd>
@@ -26,7 +35,7 @@ export function EventCard({ event, actions }: { event: EventItem; actions: React
           <dd>{event.venue}</dd>
         </div>
       </dl>
-      <div className="mt-4 flex items-end justify-between gap-3 border-t border-slate-100 pt-4">
+      <div className="mt-auto flex items-end justify-between gap-3 border-t border-slate-100 pt-4">
         <div>
           <p className="text-lg font-bold text-slate-900">{formatPrice(event.ticketPrice)}</p>
           <p
@@ -35,8 +44,9 @@ export function EventCard({ event, actions }: { event: EventItem; actions: React
             {seats === 1 ? '1 seat left' : `${seats.toLocaleString('en-IN')} seats left`}
           </p>
         </div>
-        <div className="flex flex-wrap justify-end gap-2">{actions}</div>
+        {!actionsBelow && <div className="flex flex-wrap justify-end gap-2">{actions}</div>}
       </div>
+      {actionsBelow && <div className="mt-4 flex flex-wrap gap-2">{actions}</div>}
     </article>
   );
 }

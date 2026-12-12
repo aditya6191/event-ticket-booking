@@ -66,6 +66,7 @@ export function AdminEventsPage() {
           <EventCard
             key={event.id}
             event={event}
+            actionsBelow
             actions={
               <>
                 <Button variant="secondary" onClick={() => setDialog({ kind: 'edit', event })}>
