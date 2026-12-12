@@ -1,4 +1,5 @@
-import type { Express, Router } from 'express';
+import express, { type Express, type Router } from 'express';
+import { errorHandler, notFoundHandler } from './shared/http/error-handler.js';
 
 export interface AppDependencies {
   /** Module routers, mounted under /api by the composition root. */
@@ -6,6 +7,17 @@ export interface AppDependencies {
 }
 
 /** Builds the Express app without listening, so Supertest can drive it directly. */
-export function createApp(_deps: AppDependencies): Express {
-  throw new Error('Not implemented');
+export function createApp(deps: AppDependencies): Express {
+  const app = express();
+  app.disable('x-powered-by');
+  app.use(express.json());
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ status: 'ok' });
+  });
+  for (const router of deps.routers) app.use('/api', router);
+
+  app.use(notFoundHandler);
+  app.use(errorHandler);
+  return app;
 }
