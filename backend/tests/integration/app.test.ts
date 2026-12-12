@@ -31,6 +31,16 @@ describe('app', () => {
     expect(res.body.error).toMatchObject({ code: 'INVALID_JSON', details: [] });
   });
 
+  it('H3b: a JSON body over the 100 kB limit answers 413 PAYLOAD_TOO_LARGE', async () => {
+    const res = await request(createApp({ routers: [] }))
+      .post('/api/health')
+      .set('Content-Type', 'application/json')
+      .send(JSON.stringify({ padding: 'x'.repeat(101 * 1024) }));
+
+    expect(res.status).toBe(413);
+    expect(res.body.error).toMatchObject({ code: 'PAYLOAD_TOO_LARGE', details: [] });
+  });
+
   it('H4: an unexpected error answers 500 with a generic message and no stack trace', async () => {
     const failing = Router().get('/boom', () => {
       throw new Error('database password is hunter2');

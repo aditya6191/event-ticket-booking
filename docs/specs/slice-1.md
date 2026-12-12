@@ -45,4 +45,5 @@
 | H1 | `GET /api/health` | 200, JSON `{ "status": "ok" }` | Smoke test that the app factory builds a working app |
 | H2 | `GET /api/does-not-exist` | 404, `NOT_FOUND`, `details: []` | Every failure uses the one error shape (architecture §6.2) |
 | H3 | `POST` with `Content-Type: application/json` and body `{bad` | 400, `INVALID_JSON` | A client mistake isn't a server error |
+| H3b | JSON body over Express's default 100 kB limit | 413, `PAYLOAD_TOO_LARGE` | Added in the final review: it was a 500 |
 | H4 | A route that throws an unexpected error | 500, `INTERNAL_ERROR`, generic message, no stack trace in the body | Internals never leak to clients |
