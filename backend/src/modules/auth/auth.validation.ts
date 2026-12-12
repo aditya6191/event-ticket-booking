@@ -9,13 +9,10 @@ export const registerSchema = z.strictObject({
   email,
   // Longer than bcrypt's 72-byte limit is refused, counted in UTF-8 bytes (Q-U6): a
   // 37-character password can already be 73 bytes.
-  password: z
-    .string()
-    .min(8, 'Password must be at least 8 characters.')
-    .refine(fitsBcryptLimit, {
-      message:
-        'Password is too long (at most 72 bytes; accented letters and emoji count as more than one).',
-    }),
+  password: z.string().min(8, 'Password must be at least 8 characters.').refine(fitsBcryptLimit, {
+    message:
+      'Password is too long (at most 72 bytes; accented letters and emoji count as more than one).',
+  }),
 });
 
 export const loginSchema = z.strictObject({
