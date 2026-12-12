@@ -83,6 +83,10 @@ docker compose stop      # stop it, keeping the data
 docker compose down -v   # remove it and its data; the next "up" recreates both databases
 ```
 
+`npm ci` works before the `.env` files exist, but every command that uses the database needs
+`DATABASE_URL`. If Prisma says **"Connection url is empty"**, step 2 was skipped: create
+`backend/.env` (and `backend/.env.test` for the tests) from the templates.
+
 ## Scripts
 
 Run from the repository root:
