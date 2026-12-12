@@ -1,6 +1,5 @@
 # Runs on every pull request and every push to main.
-# Slice 0 checks formatting and linting. Later slices add the type check, unit tests,
-# integration tests (with a PostgreSQL service), coverage reports, the frontend and Playwright.
+# Checks formatting, linting and types, then runs every test suite.
 name: CI
 
 on:
@@ -19,9 +18,30 @@ concurrency:
 
 jobs:
   checks:
-    name: Format and lint
+    name: Checks and tests
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
+    # Integration tests run against a real PostgreSQL, the same version as docker-compose.yml.
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: ticketing
+          POSTGRES_PASSWORD: ticketing
+          POSTGRES_DB: ticketing_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ticketing -d ticketing_test"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      NODE_ENV: test
+      PORT: 3001
+      DATABASE_URL: postgresql://ticketing:ticketing@localhost:5432/ticketing_test
+      JWT_SECRET: ci-secret-that-is-at-least-32-characters-long
+      BCRYPT_COST: 4
     steps:
       - name: Check out the repository
         uses: actions/checkout@v7
@@ -43,3 +63,32 @@ jobs:
 
       - name: Lint
         run: npm run lint
+
+      - name: Generate the Prisma client
+        run: npm run db:generate -w backend
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Tests with coverage
+        run: npm run test:coverage
+
+      - name: Build the frontend
+        run: npm run build -w frontend
+
+      - name: Install Playwright's Chromium
+        run: npx -w frontend playwright install --with-deps chromium
+
+      - name: End-to-end journeys
+        run: npm run e2e
+
+      - name: Upload coverage and test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports
+          path: |
+            backend/coverage/
+            frontend/coverage/
+            frontend/playwright-report/
+          if-no-files-found: ignore

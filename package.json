@@ -5,7 +5,8 @@
   "description": "Full-stack event ticket booking system, built test-first as a TDD kata.",
   "type": "module",
   "workspaces": [
-    "backend"
+    "backend",
+    "frontend"
   ],
   "engines": {
     "node": ">=26.15.0 <27",
@@ -23,6 +24,16 @@
   "scripts": {
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm test --workspaces --if-present",
+    "test:coverage": "npm run test:coverage --workspaces --if-present",
+    "e2e": "npm run e2e:prepare -w backend && npm run e2e -w frontend"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "prisma@7.10.1": true,
+    "@prisma/engines@7.10.1": true,
+    "bcrypt@6.0.0": true
   }
 }

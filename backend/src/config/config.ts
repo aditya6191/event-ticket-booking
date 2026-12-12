@@ -1,0 +1,62 @@
+import { z } from 'zod';
+
+export type NodeEnv = 'development' | 'test' | 'production';
+
+export interface Config {
+  nodeEnv: NodeEnv;
+  port: number;
+  databaseUrl: string;
+  jwtSecret: string;
+  bcryptCost: number;
+}
+
+/** Thrown when the environment can't produce a valid configuration. */
+export class ConfigError extends Error {
+  override name = 'ConfigError';
+}
+
+const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']),
+  PORT: z.coerce.number().int().min(1).max(65535),
+  DATABASE_URL: z.string().min(1),
+  JWT_SECRET: z.string().min(32, 'must be at least 32 characters'),
+  BCRYPT_COST: z.coerce.number().int().min(4).max(15),
+});
+
+/**
+ * Reads and validates the environment once, at startup (architecture §11).
+ * There are no silent defaults: a missing or invalid variable stops the app.
+ */
+export function loadConfig(env: NodeJS.ProcessEnv): Config {
+  const parsed = envSchema.safeParse(env);
+  if (!parsed.success) {
+    const problems = parsed.error.issues.map(
+      (issue) => `${issue.path.join('.')}: ${issue.message}`,
+    );
+    throw new ConfigError(`Invalid environment configuration. ${problems.join('; ')}`);
+  }
+
+  const {
+    NODE_ENV: nodeEnv,
+    PORT: port,
+    DATABASE_URL: databaseUrl,
+    JWT_SECRET: jwtSecret,
+    BCRYPT_COST: bcryptCost,
+  } = parsed.data;
+  if (nodeEnv === 'test') assertTestDatabase(databaseUrl);
+
+  return { nodeEnv, port, databaseUrl, jwtSecret, bcryptCost };
+}
+
+/**
+ * Tests truncate tables, so they must never run against development data
+ * (development workflow §3.3).
+ */
+function assertTestDatabase(databaseUrl: string): void {
+  const databaseName = URL.canParse(databaseUrl) ? new URL(databaseUrl).pathname.slice(1) : '';
+  if (!databaseName.endsWith('_test')) {
+    throw new ConfigError(
+      `NODE_ENV is test, so DATABASE_URL must point at a database whose name ends in _test (got "${databaseName}").`,
+    );
+  }
+}

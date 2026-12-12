@@ -18,13 +18,12 @@
     "target": "ES2023",
     "lib": ["ES2023"],
     "types": ["node"],
-    "rootDir": "src",
-    "outDir": "dist",
     "sourceMap": true,
+    "noEmit": true,
 
     /* Type-check our code, not the type definitions shipped inside node_modules. */
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["src"]
+  "include": ["src", "tests", "prisma", "vitest.config.ts", "prisma.config.ts"]
 }

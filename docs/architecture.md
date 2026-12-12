@@ -61,6 +61,7 @@ Decisions made by aditya after the first review (2026-12-12). Each links to the 
 | D35 | **API-level open questions are settled at the start of the slice they affect**, not up front. | §12 |
 | D36 | **The database design is approved.** | [database design](database-design.md) |
 | D37 | aditya preserves the complete AI conversation histories throughout the project, not only at the end. | [development workflow §8](development-workflow.md) |
+| D38 | **Deadline mode (aditya, 2026-12-13):** the remaining open API questions (Q-A1, Q-A2, Q-E1 to Q-E8, Q-B4, Q-B6, Q-B7, Q-U2a to Q-U8, Q-D7) were settled with recommended defaults so implementation could continue without waiting. Each slice's spec in `docs/specs/` records the answer used; any can be overridden. | [specs](specs/) |
 
 ---
 

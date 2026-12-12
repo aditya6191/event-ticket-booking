@@ -7,7 +7,15 @@ import tseslint from 'typescript-eslint';
 
 export default defineConfig(
   // Generated output, hand-written docs and exported AI histories are never linted.
-  globalIgnores(['**/dist/', '**/coverage/', 'docs/', 'prompts/']),
+  globalIgnores([
+    '**/dist/',
+    '**/coverage/',
+    '**/src/generated/',
+    '**/playwright-report/',
+    '**/test-results/',
+    'docs/',
+    'prompts/',
+  ]),
 
   // ESLint's recommended JavaScript rules.
   js.configs.recommended,
@@ -25,6 +33,32 @@ export default defineConfig(
       },
     },
   },
+
+  // Allow deliberately unused names when they start with an underscore, e.g. Express's
+  // four-argument error handler signature `(err, req, res, _next)`.
+  {
+    rules: {
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        { argsIgnorePattern: '^_', varsIgnorePattern: '^_', destructuredArrayIgnorePattern: '^_' },
+      ],
+    },
+  },
+
+  // Supertest's response body is typed `any`; tests assert on it directly.
+  {
+    files: ['**/*.test.{ts,tsx}', '**/tests/**/*.ts', '**/e2e/**/*.ts'],
+    rules: {
+      '@typescript-eslint/no-unsafe-member-access': 'off',
+      '@typescript-eslint/no-unsafe-assignment': 'off',
+      '@typescript-eslint/no-unsafe-argument': 'off',
+      '@typescript-eslint/no-unsafe-return': 'off',
+      '@typescript-eslint/no-unsafe-call': 'off',
+    },
+  },
+
+  // The frontend runs in the browser.
+  { files: ['frontend/**/*.{ts,tsx}'], languageOptions: { globals: globals.browser } },
 
   // Plain JavaScript config files aren't part of any TypeScript project.
   { files: ['**/*.js'], extends: [tseslint.configs.disableTypeChecked] },
