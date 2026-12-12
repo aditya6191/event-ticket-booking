@@ -58,6 +58,19 @@ describe('auth pages', () => {
     expect(await screen.findByText('Password must be at least 8 characters.')).toBeInTheDocument();
   });
 
+  it('F23: refuses a password over 72 bytes before calling the API', async () => {
+    vi.spyOn(api, 'register');
+    renderApp('/register');
+
+    await userEvent.type(screen.getByLabelText('Name'), 'Alice');
+    await userEvent.type(screen.getByLabelText('Email'), 'alice@example.com');
+    await userEvent.type(screen.getByLabelText('Password'), 'é'.repeat(37));
+    await userEvent.click(screen.getByRole('button', { name: 'Create account' }));
+
+    expect(await screen.findByText(/Password is too long/)).toBeInTheDocument();
+    expect(api.register).not.toHaveBeenCalled();
+  });
+
   it('sends a logged-out visitor to the login page', async () => {
     renderApp('/');
     expect(await screen.findByRole('heading', { name: 'Log in' })).toBeInTheDocument();

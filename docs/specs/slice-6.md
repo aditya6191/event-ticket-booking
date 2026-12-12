@@ -25,6 +25,7 @@
 | F4 | Confirmed booking for an event that hasn't started | Cancel shown |
 | F5 | Cancelled booking, or event started | No Cancel |
 | F6 | Ticket input empty, 0, 1.5, or above seats left | Inline error; nothing is sent |
+| F22 | Password of 7 characters, 72 bytes (36 × "é"), or 73 bytes | Same rules as the server: too short / accepted / too long |
 
 ## API client (unit)
 
@@ -50,3 +51,4 @@
 | F19 | Navigation | Admin user | "Manage events" link shown; hidden for regular users |
 | F20 | Admin | Create event form | Sends the typed values with the local offset; shows API field errors |
 | F21 | Admin | Add seats, delete (with confirmation) | Calls the API; a 409 on delete shows its message |
+| F23 | Register | Password over 72 bytes | Inline "too long" error; the API is not called |
