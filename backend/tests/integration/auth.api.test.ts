@@ -35,6 +35,8 @@ describe('POST /api/auth/register', () => {
     ['an invalid email', { ...alice, email: 'not-an-email' }, 'email'],
     ['a 7-character password', { ...alice, password: '1234567' }, 'password'],
     ['a 73-character password', { ...alice, password: 'x'.repeat(73) }, 'password'],
+    // 37 characters but 73 UTF-8 bytes: bcrypt would silently ignore everything after byte 72.
+    ['a password over 72 bytes', { ...alice, password: 'é'.repeat(36) + 'X' }, 'password'],
     ['a role field', { ...alice, role: 'admin' }, 'role'],
   ])('A6: rejects %s with 400', async (_case, body, field) => {
     const res = await request(buildTestApp()).post('/api/auth/register').send(body);
