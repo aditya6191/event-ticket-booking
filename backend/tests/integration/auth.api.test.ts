@@ -35,7 +35,7 @@ describe('POST /api/auth/register', () => {
     ['an invalid email', { ...alice, email: 'not-an-email' }, 'email'],
     ['a 7-character password', { ...alice, password: '1234567' }, 'password'],
     ['a 73-character password', { ...alice, password: 'x'.repeat(73) }, 'password'],
-    ['a role field', { ...alice, role: 'admin' }, ''],
+    ['a role field', { ...alice, role: 'admin' }, 'role'],
   ])('A6: rejects %s with 400', async (_case, body, field) => {
     const res = await request(buildTestApp()).post('/api/auth/register').send(body);
 
@@ -82,7 +82,7 @@ describe('POST /api/auth/login', () => {
 
     const res = await request(app)
       .post('/api/auth/login')
-      .send({ ...alice, password: 'wrong password' });
+      .send({ email: alice.email, password: 'wrong password' });
 
     expect(res.status).toBe(401);
     expect(res.body.error.code).toBe('INVALID_CREDENTIALS');

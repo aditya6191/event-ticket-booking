@@ -19,6 +19,8 @@ const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']),
   PORT: z.coerce.number().int().min(1).max(65535),
   DATABASE_URL: z.string().min(1),
+  JWT_SECRET: z.string().min(32, 'must be at least 32 characters'),
+  BCRYPT_COST: z.coerce.number().int().min(4).max(15),
 });
 
 /**
@@ -34,10 +36,16 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     throw new ConfigError(`Invalid environment configuration. ${problems.join('; ')}`);
   }
 
-  const { NODE_ENV: nodeEnv, PORT: port, DATABASE_URL: databaseUrl } = parsed.data;
+  const {
+    NODE_ENV: nodeEnv,
+    PORT: port,
+    DATABASE_URL: databaseUrl,
+    JWT_SECRET: jwtSecret,
+    BCRYPT_COST: bcryptCost,
+  } = parsed.data;
   if (nodeEnv === 'test') assertTestDatabase(databaseUrl);
 
-  return { nodeEnv, port, databaseUrl, jwtSecret: '', bcryptCost: 0 }; // stub
+  return { nodeEnv, port, databaseUrl, jwtSecret, bcryptCost };
 }
 
 /**

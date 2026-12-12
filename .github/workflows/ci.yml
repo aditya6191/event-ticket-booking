@@ -40,6 +40,8 @@ jobs:
       NODE_ENV: test
       PORT: 3001
       DATABASE_URL: postgresql://ticketing:ticketing@localhost:5432/ticketing_test
+      JWT_SECRET: ci-secret-that-is-at-least-32-characters-long
+      BCRYPT_COST: 4
     steps:
       - name: Check out the repository
         uses: actions/checkout@v7
