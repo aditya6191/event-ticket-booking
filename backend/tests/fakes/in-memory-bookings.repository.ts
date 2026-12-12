@@ -24,11 +24,6 @@ export class InMemoryBookingsRepository implements BookingsRepository {
     return Promise.resolve(this.bookings.find((b) => b.id === id) ?? null);
   }
 
-  findWithEvent(id: string) {
-    const booking = this.bookings.find((b) => b.id === id);
-    return Promise.resolve(booking ? this.withEvent(booking) : null);
-  }
-
   findByUser(userId: string) {
     return Promise.resolve(
       this.bookings

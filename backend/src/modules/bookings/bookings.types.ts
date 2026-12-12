@@ -44,6 +44,5 @@ export interface BookingTransaction {
 export interface BookingsRepository {
   findById(id: string): Promise<Booking | null>;
   findByUser(userId: string): Promise<BookingWithEvent[]>;
-  findWithEvent(id: string): Promise<BookingWithEvent | null>;
   inTransaction<T>(work: (tx: BookingTransaction) => Promise<T>): Promise<T>;
 }

@@ -10,6 +10,12 @@ import {
   authRoutes,
 } from './modules/auth/index.js';
 import {
+  BookingsController,
+  BookingsService,
+  PrismaBookingsRepository,
+  bookingsRoutes,
+} from './modules/bookings/index.js';
+import {
   EventsController,
   EventsService,
   PrismaEventsRepository,
@@ -35,10 +41,13 @@ export function composeApp({ config, prisma, clock }: AppContext): Express {
 
   const events = new EventsService(new PrismaEventsRepository(prisma), clock);
 
+  const bookings = new BookingsService(new PrismaBookingsRepository(prisma), clock);
+
   return createApp({
     routers: [
       authRoutes(new AuthController(auth)),
       eventsRoutes(new EventsController(events), authenticated),
+      bookingsRoutes(new BookingsController(bookings), authenticated),
     ],
   });
 }
