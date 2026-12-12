@@ -9,3 +9,5 @@ package-lock.json
 dist/
 coverage/
 backend/src/generated/
+frontend/playwright-report/
+frontend/test-results/

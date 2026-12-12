@@ -27,7 +27,8 @@
     "lint": "eslint .",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm test --workspaces --if-present",
-    "test:coverage": "npm run test:coverage --workspaces --if-present"
+    "test:coverage": "npm run test:coverage --workspaces --if-present",
+    "e2e": "npm run e2e:prepare -w backend && npm run e2e -w frontend"
   },
   "allowScripts": {
     "esbuild@0.28.2": true,
