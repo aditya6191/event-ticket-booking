@@ -4,8 +4,13 @@ A full-stack event ticket booking application, built test-first as a TDD kata: a
 Express, TypeScript, PostgreSQL, Prisma) and a React single-page app (React, TypeScript, Vite,
 Tailwind CSS).
 
-> **Status:** slice 0 (project setup). The API and frontend are built in the following slices; see
-> the [slice plan](docs/development-workflow.md#25-proposed-slice-order).
+**Features:** registration and login with JWT, upcoming events with search by name, venue,
+category, date range and price range, booking with a ticket count, My Bookings with cancellation,
+and admin screens to create, edit and delete events and add seats. Overbooking is prevented by
+locking the event row, validating, then writing, all in one short transaction, backed by database
+CHECK constraints.
+
+![Upcoming events](docs/screenshots/events.png)
 
 ## Documentation
 
@@ -16,6 +21,8 @@ Tailwind CSS).
 | [Database design](docs/database-design.md)                      | ER diagram, data dictionary, constraints, concurrency and locking    |
 | [Development workflow](docs/development-workflow.md)            | TDD cycle, test infrastructure, branches, commits, AI co-authorship  |
 | [Slice 0 plan](docs/plans/slice-0.md)                           | How the project was set up, and why                                  |
+| [Specs](docs/specs/)                                            | The test scenarios and API decisions for each slice                  |
+| [Test report](docs/test-report/README.md)                       | Test counts, coverage and what the integration tests prove           |
 
 ## Prerequisites
 
@@ -44,7 +51,20 @@ cp backend/.env.test.example backend/.env.test
 
 # 4. Start PostgreSQL (development and test databases)
 docker compose up -d
+
+# 5. Create the tables, then the admin account and sample events
+npm run db:deploy -w backend
+npm run db:seed -w backend
+
+# 6. Run the API (http://localhost:3000) and the frontend (http://localhost:5173), in two terminals
+npm run dev -w backend
+npm run dev -w frontend
 ```
+
+Open http://localhost:5173 and log in as the admin from `backend/.env` (`admin@example.com` /
+`admin12345` by default), or register a regular account. The Vite dev server proxies `/api` to the
+backend, so no CORS set-up is needed. Admins can only be created by the seed script; registration
+always creates a regular user.
 
 The database container listens on **localhost:5433** (not 5432, to avoid clashing with a
 PostgreSQL you may already have installed). It holds two databases:
@@ -66,24 +86,55 @@ docker compose down -v   # remove it and its data; the next "up" recreates both 
 
 Run from the repository root:
 
-| Command                | What it does                                   |
-| ---------------------- | ---------------------------------------------- |
-| `npm run format`       | Format all files with Prettier                 |
-| `npm run format:check` | Check formatting without changing files        |
-| `npm run lint`         | Lint with ESLint (type-aware TypeScript rules) |
+| Command                        | What it does                                                       |
+| ------------------------------ | ------------------------------------------------------------------ |
+| `npm test`                     | Backend unit and integration tests, then frontend tests            |
+| `npm run test:coverage`        | The same, with coverage reports                                    |
+| `npm run e2e`                  | Playwright journeys (prepares the test database first)             |
+| `npm run typecheck`            | TypeScript strict type check of both packages                      |
+| `npm run lint`                 | ESLint with type-aware TypeScript rules                            |
+| `npm run format:check`         | Prettier check (`npm run format` to fix)                           |
+| `npm run test:unit -w backend` | Backend unit tests only (no database needed)                       |
+| `npm run build -w backend`     | Compile the API to `backend/dist` (`npm start -w backend` runs it) |
+| `npm run build -w frontend`    | Production build of the frontend to `frontend/dist`                |
 
-Build, test and coverage scripts are added as the slices that need them are built.
+### Environment variables (`backend/.env`)
+
+| Variable                                      | Purpose                                                                                          |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `NODE_ENV`                                    | `development`, `test` or `production`                                                            |
+| `PORT`                                        | API port                                                                                         |
+| `DATABASE_URL`                                | PostgreSQL connection string. With `NODE_ENV=test` it must point at a database ending in `_test` |
+| `JWT_SECRET`                                  | At least 32 characters. Tokens last 1 hour                                                       |
+| `BCRYPT_COST`                                 | 12 normally, 4 in tests                                                                          |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME` | The admin account the seed script creates                                                        |
+| `SEED_SAMPLE_EVENTS`                          | `true` to add sample events when the table is empty                                              |
 
 ## Testing
 
-Tests are written before the code they test (Red, Green, Refactor). The test levels, tools and
-planned scenarios are described in the [architecture](docs/architecture.md#10-testing-strategy) and
-[database design](docs/database-design.md#11-planned-database-integration-tests). The test report
-and coverage summary will be added here as the test suite grows.
+Tests are written before the code they test: each behaviour has a `test:` commit that fails for
+the right reason, then a `feat:` commit that makes it pass. The scenarios for each slice are in
+[`docs/specs/`](docs/specs/).
+
+| Suite                                        | Tests | Coverage (statements) |
+| -------------------------------------------- | ----- | --------------------- |
+| Backend unit + integration (real PostgreSQL) | 157   | 94.4%                 |
+| Frontend (React Testing Library)             | 29    | 85.5%                 |
+| End-to-end (Playwright)                      | 5     |                       |
+
+The full [test report](docs/test-report/README.md) lists what each integration test proves,
+including the concurrency guarantees (parallel bookings never oversell, the clock is read after the
+event lock, a stuck lock gives 503 in about 4 s).
 
 ## Screenshots
 
-Added once the frontend exists (slice 6).
+|                                                                     |                                                                         |
+| ------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| ![Search](docs/screenshots/search.png) Search and filter            | ![Booking](docs/screenshots/booking-dialog.png) Choosing a ticket count |
+| ![My bookings](docs/screenshots/my-bookings.png) My Bookings        | ![Admin](docs/screenshots/admin.png) Admin: manage events               |
+| ![New event](docs/screenshots/admin-new-event.png) Admin: new event | ![Login](docs/screenshots/login.png) Log in                             |
+
+<img src="docs/screenshots/mobile.png" alt="Mobile layout" width="300">
 
 ## My AI Usage
 
@@ -106,6 +157,10 @@ Added once the frontend exists (slice 6).
   were found this way and fixed before implementation.
 - **Slice 0 set-up:** writing the configuration files commit by commit, with the reasoning in each
   commit message.
+- **Slices 1 to 8 (implementation):** Claude wrote the scenario specs, the failing tests and then
+  the code for each slice, against the approved design. With the deadline close, I asked Claude to
+  go fast on sensible defaults for the remaining open API questions; those defaults are recorded in
+  each slice's spec so I could review and override them.
 
 **Chat history:** the complete, unedited AI conversations are kept in [`prompts/`](prompts/).
 
