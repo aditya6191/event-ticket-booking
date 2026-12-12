@@ -1,0 +1,13 @@
+// Database schema. The design, with every column, constraint and index explained, is in
+// docs/database-design.md. CHECK constraints can't be expressed here, so they live in the
+// migration SQL.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}

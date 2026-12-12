@@ -7,7 +7,7 @@ import tseslint from 'typescript-eslint';
 
 export default defineConfig(
   // Generated output, hand-written docs and exported AI histories are never linted.
-  globalIgnores(['**/dist/', '**/coverage/', 'docs/', 'prompts/']),
+  globalIgnores(['**/dist/', '**/coverage/', '**/src/generated/', 'docs/', 'prompts/']),
 
   // ESLint's recommended JavaScript rules.
   js.configs.recommended,

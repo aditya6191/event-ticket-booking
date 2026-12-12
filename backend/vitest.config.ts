@@ -9,7 +9,7 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       include: ['src/**/*.ts'],
-      exclude: ['src/server.ts', 'src/**/*.test.ts'],
+      exclude: ['src/server.ts', 'src/**/*.test.ts', 'src/generated/**'],
       reporter: ['text', 'html', 'json-summary'],
     },
     projects: [
@@ -24,6 +24,8 @@ export default defineConfig({
           name: 'integration',
           include: ['tests/integration/**/*.test.ts'],
           fileParallelism: false,
+          globalSetup: ['tests/setup/global-setup.ts'],
+          setupFiles: ['tests/setup/integration-setup.ts'],
         },
       },
     ],
