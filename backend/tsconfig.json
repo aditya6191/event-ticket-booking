@@ -1,0 +1,30 @@
+{
+  "compilerOptions": {
+    /* Strictness: catch mistakes at compile time rather than at runtime. */
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+
+    /* Modules: follow Node's real ES module rules (relative imports end in .js). */
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "verbatimModuleSyntax": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+
+    /* Output: JavaScript that Node 26 runs natively, with source maps for readable stack traces. */
+    "target": "ES2023",
+    "lib": ["ES2023"],
+    "types": ["node"],
+    "rootDir": "src",
+    "outDir": "dist",
+    "sourceMap": true,
+
+    /* Type-check our code, not the type definitions shipped inside node_modules. */
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true
+  },
+  "include": ["src"]
+}

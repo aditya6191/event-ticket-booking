@@ -1,0 +1,10 @@
+# AI chat histories must stay exactly as exported (assessment rule), so no tool may rewrite them.
+prompts/
+
+# Hand-written design documents: keep their table layout as written.
+docs/
+
+# Generated files.
+package-lock.json
+dist/
+coverage/

@@ -1,0 +1,27 @@
+# Local PostgreSQL for development and integration tests.
+# One container, two databases: ticketing_dev (POSTGRES_DB) and ticketing_test (init script).
+services:
+  postgres:
+    # Same exact image tag as the CI service container, so local and CI run the same server.
+    image: postgres:18.7
+    environment:
+      # Local-only credentials for a throwaway container. Never reuse them anywhere else.
+      POSTGRES_USER: ticketing
+      POSTGRES_PASSWORD: ticketing
+      POSTGRES_DB: ticketing_dev
+    ports:
+      # Host port 5433 avoids clashing with a PostgreSQL already installed on 5432.
+      - '5433:5432'
+    volumes:
+      # PostgreSQL 18 images keep data under /var/lib/postgresql/18/docker, so mount the parent.
+      - postgres-data:/var/lib/postgresql
+      # Scripts here run once, on the very first start with an empty volume.
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ticketing -d ticketing_dev']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  postgres-data:
