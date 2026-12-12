@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft for review. Decisions taken so far are in the [decision log](#decision-log). Everything else is still Proposed or Open. |
+| **Status** | Draft for review. Decisions taken so far are in the [decision log](#decision-log). Everything else is still Proposed or Open. The database design is in [database-design.md](database-design.md). |
 | **Owner** | aditya |
 | **Source of requirements** | The assessment brief, *TDD Kata: Event Ticket Booking System* (PDF) |
 | **Related decisions** | [ADR 0001: Modular monolith](adr/0001-modular-monolith.md) |
@@ -24,7 +24,7 @@ Decisions made by aditya after the first review (2026-12-12). Each links to the 
 | # | Decision | Section |
 |---|---|---|
 | D1 | Overbooking is prevented with an **atomic conditional update** (`seatsAvailable >= n`) plus a **database CHECK constraint** (`seatsAvailable >= 0`). | §8.3 |
-| D2 | Cancellation is **transactional**: a booking can be cancelled only once and its seats restored only once. | §8.3 |
+| D2 | Cancellation is **transactional**: a booking can be cancelled only once and its seats restored only once. A cancellation must not commit if the event has started by then, even if it was rescheduled at the same moment (refined 2026-12-12; transaction design pending approval, DB-Q13). | §8.3, [database design §7.2](database-design.md) |
 | D3 | **Deleting an event that has bookings is blocked.** No cascading deletes. Booking history is preserved. | §5.3, §7, §12 (Q-B5a) |
 | D4 | Admins are created by a **seed script**. Registration can never create an admin. | §9.3 |
 | D5 | **Short-lived JWT access tokens, no refresh tokens.** Exact expiry and storage are decided during auth work. | §9.3 |
@@ -35,7 +35,14 @@ Decisions made by aditya after the first review (2026-12-12). Each links to the 
 | D10 | Event category is a **predefined set of allowed values**. | §7, §12 (Q-D2) |
 | D11 | **Any booking, cancelled ones included, blocks event deletion.** Enforced only by the `bookings.event_id` foreign key with `ON DELETE RESTRICT`; the API translates the database error into a clear 409. No module dependency from `events` to `bookings`. | §5.3, [database design](database-design.md) |
 | D12 | Categories are initially exactly **concert, conference, sports, theatre**. | §7, [database design](database-design.md) |
-| D13 | Money is **`DECIMAL(10,2)`** in PostgreSQL, sent through the API as **decimal strings** (e.g. `"499.00"`). Currency is **INR**. | §7, [database design](database-design.md) |
+| D13 | Money is **`DECIMAL(10,2)`** in PostgreSQL, sent through the API as **decimal strings** (e.g. `"499.00"`). Currency is **INR**. Booking totals are the one exception (D14). | §7, [database design](database-design.md) |
+| D14 | `bookings.total_price` is **`DECIMAL(12,2)`**. `events.ticket_price` and `bookings.unit_price` stay `DECIMAL(10,2)`. | [database design §4.4](database-design.md) |
+| D15 | Each booking stores **`unit_price`**, with a database check that `total_price = unit_price × tickets`. | [database design §4.4, §6.3](database-design.md) |
+| D16 | **`PUT /api/events/:id` never updates `seats_available`.** Inventory changes only through booking, cancellation and add-seats. | §5.3, §12 (Q-E5), [database design §6.2](database-design.md) |
+| D17 | **Free events are allowed:** `ticket_price >= 0`. | [database design §4.3](database-design.md) |
+| D18 | **Emails are normalised to lowercase and event codes to one consistent case** before saving, with unique constraints on both. | §9.3 (Q-U6), §12 (Q-E4), [database design §4](database-design.md) |
+| D19 | Keep **`cancelled_at`**, **Prisma-generated UUIDs** and the **injected application clock**. | §10.5, [database design §4](database-design.md) |
+| D20 | **No total capacity, no event-detail snapshots** on bookings. **Users may book the same event more than once.** | §12 (Q-D3, Q-B3), [database design §6](database-design.md) |
 
 ---
 
@@ -277,6 +284,8 @@ separate is the current plan, since it was part of the chosen module list.
 
 - **Owns:** the `Event` record and seat inventory (`seatsAvailable`).
 - **Endpoints:** create, list upcoming, search, update, delete, and add-seats.
+- **Inventory rule (D16):** `seatsAvailable` is changed only by add-seats here, and by booking and
+  cancellation through `reserveSeats` / `releaseSeats`. The update endpoint never touches it.
 - **Rules enforced here:** unique event code; event deletion is blocked when the event has bookings
   (D3); any rules on add-seats input.
 - **Exposes to `bookings`:** read an event, and **reserve / release seats** inside a transaction it is given.
@@ -402,10 +411,11 @@ review, and no Prisma schema or migration will be written until it is approved.
 Summary: three tables (`users`, `events`, `bookings`) and three enums (`user_role`,
 `event_category`, `booking_status`). A booking references one user and one event, both with
 `ON DELETE RESTRICT`. Ticket availability is a counter on the event. A booking stores its own price
-snapshot. Cancellation is a status change, never a delete.
+snapshot: `unitPrice` and `totalPrice`, with a database check that one equals the other times
+`tickets` (D15). Cancellation is a status change, never a delete.
 
 **Money in code.** Prisma returns `DECIMAL` columns as `Decimal` objects, not JavaScript numbers.
-`totalPrice` must be computed with `Decimal` arithmetic (`ticketPrice.mul(tickets)`), never by
+`totalPrice` must be computed with `Decimal` arithmetic (`unitPrice.mul(tickets)`), never by
 converting to `number` first, or the floating-point problem comes back in the application layer.
 Prices go over JSON as decimal strings (D13), so they stay exact end to end.
 
@@ -434,7 +444,7 @@ Two operations touch two tables and must be all-or-nothing:
 | Operation | Steps that must happen together |
 |---|---|
 | Book | decrease `Event.seatsAvailable` by `tickets` **and** insert `Booking` |
-| Cancel | set `Booking.status = CANCELLED` **and** increase `Event.seatsAvailable` by `tickets` |
+| Cancel | increase `Event.seatsAvailable` by `tickets` (only if the event hasn't started) **and** set `Booking.status = cancelled` |
 
 The `bookings` service runs these through a **transaction helper** from `shared/db`. The `events`
 module exposes `reserveSeats(tx, eventId, n)` and `releaseSeats(tx, eventId, n)`, which accept the
@@ -463,7 +473,7 @@ at PostgreSQL's default isolation level (Read Committed).
 
 | Option | How it works | Pros | Cons |
 |---|---|---|---|
-| **A. Conditional atomic update** | `UPDATE events SET seats = seats - n WHERE id = $1 AND seats >= n`. If 0 rows changed, reject. Prisma supports this with `updateMany` and a `gte` filter plus `decrement`. | One statement, no locks held, no raw SQL, easy to explain | The service must then find out *why* it failed (not found, started, or not enough seats) with a follow-up read to give a clear error |
+| **A. Conditional atomic update** | `UPDATE events SET seats = seats - n WHERE id = $1 AND seats >= n`. If 0 rows changed, reject. Prisma supports this with `updateMany` and a `gte` filter plus `decrement`. | One statement, no explicit locking code (the `UPDATE` itself locks the row until commit), no raw SQL, easy to explain | The service must then find out *why* it failed (not found, started, or not enough seats) with a follow-up read to give a clear error |
 | B. Row lock | `SELECT ... FOR UPDATE` on the event row inside the transaction, then check and write | Check logic stays readable in the service | Needs raw SQL in Prisma; holds a lock for the whole transaction |
 | C. Serializable isolation | Run the transaction at `SERIALIZABLE`, retry on serialization failure | Database guarantees correctness | Needs retry logic, harder to test and explain |
 | D. Optimistic locking | `version` column, update only if version unchanged, retry otherwise | Common pattern | Extra column, retry logic, more moving parts than A |
@@ -473,29 +483,35 @@ defence. It is the simplest correct option and the easiest to defend in an inter
 
 **Booking flow, in one transaction:**
 
-1. Conditionally decrement: `seatsAvailable = seatsAvailable - n WHERE id = $1 AND seatsAvailable >= n`
-   (and the event has not started; whether that check is also in the `WHERE` clause or done in the
-   service first is an implementation detail for review).
+1. Conditionally decrement: `seatsAvailable = seatsAvailable - n WHERE id = $1 AND seatsAvailable >= n
+   AND startsAt > now`. The start-time check is in the same statement, so a concurrent reschedule
+   can't slip in between.
 2. If 0 rows changed, roll back and read the event to report the right error: not found, already
    started, or not enough seats. Seats are unchanged, as the brief requires.
-3. Insert the `Booking` with the price snapshot.
+3. Read the price (the event row is now locked by this transaction, so it can't change), and insert
+   the `Booking` with `unitPrice` and `totalPrice` (D15).
 
-**Cancellation flow, in one transaction (D2):**
+**Cancellation flow, in one transaction (D2). Revised, pending approval (DB-Q13):**
 
-The same race exists for **double cancellation**: two cancel requests for one booking could both see
-`CONFIRMED` and return the tickets twice. The fix:
+Two races matter: **double cancellation** (two requests both see `confirmed` and return the tickets
+twice) and **cancel vs reschedule** (an admin moves the event into the past while a cancel is in
+progress). Full analysis and SQL in [database design §7.2](database-design.md).
 
-1. Conditionally update: `status = 'CANCELLED' WHERE id = $1 AND status = 'CONFIRMED'`.
-2. Release the booking's seats **only if exactly one row changed**. If 0 rows changed, the booking
-   was already cancelled (or doesn't exist), so nothing is restored.
-3. Ownership and "before the event starts" are checked first, in the service, so a rejected request
-   changes nothing.
+0. Before the transaction: load the booking, 404 if missing, 403 if not the caller's.
+1. Conditionally increment: `seatsAvailable = seatsAvailable + tickets WHERE id = eventId AND
+   startsAt > now`. This locks the event row and checks the start time atomically. 0 rows: the event
+   has started, roll back.
+2. Conditionally update: `status = 'cancelled', cancelledAt = now WHERE id = bookingId AND
+   status = 'confirmed'`. 0 rows: already cancelled, roll back, which also undoes step 1.
 
 Both steps commit together or not at all, so seats can never be restored without the status
-changing, or the reverse.
+changing, or the reverse. Because the event row stays locked until commit, nobody can reschedule the
+event between the start-time check and the commit. Every write path locks the event row first, so
+the operations don't deadlock each other.
 
-**Testing it:** an integration test fires several booking requests in parallel against a real test
-database and asserts the final seat count and number of bookings. Unit tests with fakes cannot prove
+**Testing it:** integration tests fire booking requests, duplicate cancels, and a cancel racing a
+reschedule in parallel against a real test database, and assert the final seat count, statuses and
+number of bookings. Unit tests with fakes cannot prove
 this, so it must be an integration test.
 
 ---
@@ -505,7 +521,7 @@ this, so it must be an integration test.
 ### 9.1 Flow (Proposed)
 
 1. **Register:** validate input → check email not taken → bcrypt-hash the password → create user with
-   role `USER`, always (D4) → respond with the user (never the hash). The register schema has no
+   role `user`, always (D4) → respond with the user (never the hash). The register schema has no
    `role` field, so a client can't set it. **Open (Q-U8):** if a client sends `role` anyway, reject
    the request with 400, or silently ignore the field? **Open (Q-U3):** also log the user in by
    returning a token?
@@ -514,7 +530,7 @@ this, so it must be an integration test.
    does not reveal which emails are registered.
 3. **Protected request:** `requireAuth` middleware reads the `Bearer` token, verifies signature and
    expiry, and attaches `{ userId, role }` to the request. Invalid or missing token → 401.
-4. **Admin request:** `requireRole('ADMIN')` runs after `requireAuth`. Wrong role → 403.
+4. **Admin request:** `requireRole('admin')` runs after `requireAuth`. Wrong role → 403.
 5. **Ownership** ("only the user who made it can cancel") is a **business rule**, so it is checked in
    the `bookings` service, not in middleware.
 
@@ -539,8 +555,8 @@ data in the token.
 - **Q-U5. Role freshness.** If the role is read from the token, a user demoted from admin stays admin
   until the token expires. Reading the role from the database on each request avoids that at the cost
   of a query. With short-lived tokens and no demotion feature, reading from the token is likely fine.
-- **Q-U6. Password and email rules.** Minimum password length? Email compared case-insensitively
-  (`Alice@x.com` vs `alice@x.com`)?
+- **Q-U6. Password and email rules.** Emails: **Decided (D18)**, normalised to lowercase before
+  saving and before lookup at login. **Still open:** minimum password length or other password rules.
 - **Q-U7. bcrypt cost factor.** 10 to 12 is typical. Lower it in tests to keep the suite fast?
 - **Logout** is client-side only (discard the token). Server-side revocation is out of scope unless
   you want it.
@@ -588,6 +604,9 @@ cases are for aditya to define.** The questions in section 12 will add to this l
 | Event with any booking, cancelled included, can't be deleted (D3, D11) | | ✓ (FK restriction mapped to 409) | |
 | Registration never creates an admin (D4) | ✓ | ✓ | |
 | Cancellation restores seats exactly once, even under concurrent requests (D2) | | ✓ (parallel requests) | |
+| Cancellation rejected if the event is rescheduled into the past concurrently (D2) | | ✓ (parallel requests) | |
+| `PUT` cannot change seats available (D16) | ✓ | ✓ | |
+| Total price = unit price × tickets (D15) | ✓ | ✓ (DB check) | |
 | Search by each filter in the brief (D8) | ✓ | ✓ | ✓ |
 | Ticket count: integer, ≥ 1, ≤ seats available, seats unchanged on failure | ✓ | ✓ | |
 | No booking past events | ✓ | ✓ | |
@@ -602,8 +621,9 @@ cases are for aditya to define.** The questions in section 12 will add to this l
 
 "Has the event started?" depends on the current time. Services should get the time from an injected
 **clock** (a function returning `now`) rather than calling `new Date()` directly. Unit tests can then
-fix the time and test the exact boundary without waiting or mocking globals. This is a small pattern,
-flagged here for approval.
+fix the time and test the exact boundary without waiting or mocking globals. **Decided (D19).** The
+same `now` is passed into database queries (e.g. `startsAt > now`) and used for `bookedAt` and
+`cancelledAt`, so the application and the database never disagree about the time.
 
 ---
 
@@ -642,10 +662,10 @@ already answered are marked **Decided** with a link to the decision log, so the 
   past events? How are invalid filters handled (e.g. min price above max price, unknown category)?
 - **Q-E3.** Sorting and pagination for list and search. Not in the brief. Sort by date ascending? No
   pagination?
-- **Q-E4.** Event code: who chooses it (admin types it, or generated)? Any format? Is uniqueness
-  case-insensitive (`ABC1` vs `abc1`)?
-- **Q-E5.** Can `PUT /api/events/:id` change `seatsAvailable` directly, or only through add-seats? If
-  directly, can it go below the number of tickets already booked?
+- **Q-E4.** Event code: who chooses it (admin types it, or generated)? Any format? Case: **Decided
+  (D18)**, normalised to one case; which case is DB-Q11 in the database design.
+- **Q-E5. Decided (D16):** `PUT` never changes `seatsAvailable`. Only booking, cancellation and
+  add-seats do.
 - **Q-E6.** Can an event be created, or moved by update, to a date in the past?
 - **Q-E7.** Is `PUT` a full replacement (all fields required) or partial update?
 - **Q-E8.** Add seats: must be a whole number ≥ 1? Any upper limit? Allowed on past events?
@@ -653,10 +673,10 @@ already answered are marked **Decided** with a link to the decision log, so the 
 ### Bookings
 
 - **Q-B1. Decided (D1, D2):** conditional atomic update plus CHECK constraint; transactional,
-  once-only cancellation (section 8.3).
+  once-only cancellation (section 8.3). Cancel-vs-reschedule fix pending approval (DB-Q13).
 - **Q-B2.** At the exact start time, is the event "passed"? (Proposed: `startsAt <= now` counts as
   started, for both booking and cancellation.)
-- **Q-B3.** Can a user book the same event more than once? The brief doesn't forbid it.
+- **Q-B3. Decided (D20):** yes, a user may book the same event more than once.
 - **Q-B4.** Can admins book tickets like regular users?
 - **Q-B5. Decided (D3):** deleting an event that has bookings is blocked. No cascade.
   - **Q-B5a. Decided (D11):** yes, cancelled bookings block deletion too.
@@ -678,13 +698,12 @@ already answered are marked **Decided** with a link to the decision log, so the 
 
 ### Data
 
-- **Q-D1. Decided (D9, D13):** `DECIMAL(10,2)`, currency INR. See the database design for an
-  open point on the precision of booking totals.
-- **Q-D2. Decided (D10, D12):** concert, conference, sports, theatre. How the set is enforced (a
-  PostgreSQL enum or a CHECK constraint) is in the database design for review.
-- **Q-D3.** Should events also store total capacity? The brief only asks for seats available, so
-  "sold X of Y" can't be shown without it.
-- **Q-D4.** Store `cancelledAt` on bookings? Not required, but useful for auditing.
+- **Q-D1. Decided (D9, D13, D14):** `DECIMAL(10,2)` for prices, `DECIMAL(12,2)` for booking totals,
+  currency INR.
+- **Q-D2. Decided (D10, D12):** concert, conference, sports, theatre. How the set is enforced (PostgreSQL enum or CHECK)
+  and the casing of values are DB-Q6 and DB-Q7 in the database design.
+- **Q-D3. Decided (D20):** no total capacity.
+- **Q-D4. Decided (D19):** keep `cancelledAt`.
 - **Q-D5.** Does registration collect a name, or only email and password?
 - **Q-D6. Decided (D13):** decimal strings.
 - **Q-D7.** Does the seed script also create sample events for reviewers?
