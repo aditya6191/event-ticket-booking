@@ -9,7 +9,14 @@ import {
   JwtTokenService,
   authRoutes,
 } from './modules/auth/index.js';
+import {
+  EventsController,
+  EventsService,
+  PrismaEventsRepository,
+  eventsRoutes,
+} from './modules/events/index.js';
 import { PrismaUsersRepository } from './modules/users/index.js';
+import { requireAuth } from './shared/http/auth-middleware.js';
 import type { Clock } from './shared/clock.js';
 
 export interface AppContext {
@@ -19,10 +26,19 @@ export interface AppContext {
 }
 
 /** Wires repositories, services and controllers by hand (architecture §4.3). */
-export function composeApp({ config, prisma }: AppContext): Express {
+export function composeApp({ config, prisma, clock }: AppContext): Express {
   const tokens = new JwtTokenService(config.jwtSecret);
   const users = new PrismaUsersRepository(prisma);
   const auth = new AuthService(users, new BcryptPasswordHasher(config.bcryptCost), tokens);
 
-  return createApp({ routers: [authRoutes(new AuthController(auth))] });
+  const authenticated = requireAuth(tokens);
+
+  const events = new EventsService(new PrismaEventsRepository(prisma), clock);
+
+  return createApp({
+    routers: [
+      authRoutes(new AuthController(auth)),
+      eventsRoutes(new EventsController(events), authenticated),
+    ],
+  });
 }
