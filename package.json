@@ -12,6 +12,11 @@
     "npm": ">=11.21.3 <12"
   },
   "devDependencies": {
+    "prettier": "^3.10.2",
     "typescript": "~6.0.3"
+  },
+  "scripts": {
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
   }
 }
