@@ -5,6 +5,8 @@ const validEnv = {
   NODE_ENV: 'development',
   PORT: '3000',
   DATABASE_URL: 'postgresql://ticketing:ticketing@localhost:5433/ticketing_dev',
+  JWT_SECRET: 'a-development-secret-of-at-least-32-chars',
+  BCRYPT_COST: '12',
 };
 
 function expectConfigError(env: NodeJS.ProcessEnv, mentioning: string) {
@@ -18,7 +20,17 @@ describe('loadConfig', () => {
       nodeEnv: 'development',
       port: 3000,
       databaseUrl: validEnv.DATABASE_URL,
+      jwtSecret: validEnv.JWT_SECRET,
+      bcryptCost: 12,
     });
+  });
+
+  it('C7: fails when JWT_SECRET is shorter than 32 characters', () => {
+    expectConfigError({ ...validEnv, JWT_SECRET: 'short' }, 'JWT_SECRET');
+  });
+
+  it.each(['3', '16', 'x'])('C8: fails when BCRYPT_COST is %s', (cost) => {
+    expectConfigError({ ...validEnv, BCRYPT_COST: cost }, 'BCRYPT_COST');
   });
 
   it('C2: fails when DATABASE_URL is missing', () => {

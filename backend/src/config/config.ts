@@ -6,6 +6,8 @@ export interface Config {
   nodeEnv: NodeEnv;
   port: number;
   databaseUrl: string;
+  jwtSecret: string;
+  bcryptCost: number;
 }
 
 /** Thrown when the environment can't produce a valid configuration. */
@@ -35,7 +37,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   const { NODE_ENV: nodeEnv, PORT: port, DATABASE_URL: databaseUrl } = parsed.data;
   if (nodeEnv === 'test') assertTestDatabase(databaseUrl);
 
-  return { nodeEnv, port, databaseUrl };
+  return { nodeEnv, port, databaseUrl, jwtSecret: '', bcryptCost: 0 }; // stub
 }
 
 /**
