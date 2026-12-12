@@ -5,7 +5,8 @@
   "description": "Full-stack event ticket booking system, built test-first as a TDD kata.",
   "type": "module",
   "workspaces": [
-    "backend"
+    "backend",
+    "frontend"
   ],
   "engines": {
     "node": ">=26.15.0 <27",

@@ -39,7 +39,7 @@ export default defineConfig(
 
   // Supertest's response body is typed `any`; tests assert on it directly.
   {
-    files: ['**/*.test.ts', '**/tests/**/*.ts'],
+    files: ['**/*.test.{ts,tsx}', '**/tests/**/*.ts', '**/e2e/**/*.ts'],
     rules: {
       '@typescript-eslint/no-unsafe-member-access': 'off',
       '@typescript-eslint/no-unsafe-assignment': 'off',
@@ -48,6 +48,9 @@ export default defineConfig(
       '@typescript-eslint/no-unsafe-call': 'off',
     },
   },
+
+  // The frontend runs in the browser.
+  { files: ['frontend/**/*.{ts,tsx}'], languageOptions: { globals: globals.browser } },
 
   // Plain JavaScript config files aren't part of any TypeScript project.
   { files: ['**/*.js'], extends: [tseslint.configs.disableTypeChecked] },
