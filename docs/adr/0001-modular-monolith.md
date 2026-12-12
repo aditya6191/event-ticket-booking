@@ -42,16 +42,16 @@ Allowed dependencies: `auth → users` and `bookings → events`. No cycles.
 
 Operations that span modules (booking, cancelling) run in **one database transaction**, with the
 owning module (`events`) exposing functions that take part in a transaction started by the caller
-(`bookings`). Within that transaction:
+(`bookings`): `lockForUpdate`, `reserveSeats` and `releaseSeats`. Within that transaction
+(decisions D1, D2, D21 in the architecture doc):
 
-- Seats are reserved with an **atomic conditional update** (`seatsAvailable >= n`), backed by a
-  `CHECK (seatsAvailable >= 0)` constraint, so concurrent bookings cannot oversell.
-- Cancellation first restores seats with a conditional update that also checks the event hasn't
-  started (`starts_at > now`), which locks the event row, then flips the status with a conditional
-  update (`status = confirmed`). If either matches no row the whole transaction rolls back. So a
-  booking is cancelled, and its seats restored, exactly once, and never after the event has started,
-  even if it is rescheduled at the same moment. (Revised design pending approval, DB-Q13 in the
-  database design.)
+- The event row is **locked first** (`SELECT ... FOR UPDATE`), then a **fresh time** is read from
+  the injected clock, then the service validates (seats, start time, status, ownership), then the
+  writes happen. So concurrent bookings can't oversell, a booking is cancelled and its seats restored
+  exactly once, and neither booking nor cancellation succeeds for an event that started while the
+  request was waiting.
+- Conditional updates and `CHECK` constraints (`seats_available >= 0`, total = unit price × tickets)
+  stay in place as a safety net.
 
 The single shared database also lets the schema protect cross-module rules directly: the
 `Booking → Event` foreign key is `ON DELETE RESTRICT`, so an event with bookings cannot be deleted
@@ -109,9 +109,10 @@ src/controllers/  src/services/  src/repositories/  src/routes/
 ### Positive
 
 - **One process, one database, one deploy.** Simple to run locally, test and explain.
-- **Booking consistency is straightforward:** single PostgreSQL transactions with atomic
-  conditional updates protect against overbooking, double cancellation and cancel-vs-reschedule
-  races, with no explicit locks or retries (architecture §8.3, database design §7).
+- **Booking consistency is straightforward:** short PostgreSQL transactions that lock one event row
+  protect against overbooking, double cancellation and cancel-vs-reschedule races, with no
+  distributed coordination and no retry loops (architecture §8.3, database design §7). This is only
+  possible because all modules share one database.
 - **Database constraints can guard cross-module invariants** (seat count never negative, events
   with bookings can't be deleted, booking totals match unit price × tickets) because every module
   shares one schema.
@@ -134,6 +135,10 @@ src/controllers/  src/services/  src/repositories/  src/routes/
   modules to the same database. That is a conscious trade-off: it is what gives us simple, correct
   transactions. Splitting into services later would require redesigning these operations.
 - **One failure domain.** A crash takes down every module. Acceptable for this application.
+- **Writes to one event are serialised.** Event-first locking means bookings, cancellations and admin
+  edits for the same event run one at a time. Acceptable at this scale, and it is what makes the
+  checks reliable. It also means the locking reads need one piece of parameterised raw SQL, because
+  Prisma has no `FOR UPDATE` option.
 - **Some ceremony for a small app.** Four layers per module means more files than a flat Express app.
   The `users` module in particular is thin (no endpoints of its own). We accept this for clarity and
   testability.
