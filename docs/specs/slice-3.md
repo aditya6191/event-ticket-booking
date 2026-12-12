@@ -11,7 +11,7 @@
 |---|---|---|
 | Q-U3 | Does register log the user in? | No. `201` with the user (`id`, `name`, `email`, `role`), never the hash. The frontend logs in next. |
 | Q-U8 | `role` (or any unknown field) sent to register | `400 VALIDATION_ERROR`. The schema is strict. |
-| Q-U6 | Password rules | 8 to 72 characters (bcrypt ignores anything after 72 bytes). |
+| Q-U6 | Password rules | At least 8 characters and at most 72 UTF-8 bytes (bcrypt ignores anything after 72 bytes, and characters such as "é" or emoji take 2 to 4 bytes). |
 | Q-U2a | Token lifetime | 1 hour. No refresh token (D5). |
 | Q-U5 | Where the role comes from | The token. Short-lived tokens and no demotion feature make this acceptable. |
 | Q-U7 | bcrypt cost | `BCRYPT_COST`: 12 in development, 4 in tests for speed. |
