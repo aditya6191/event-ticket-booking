@@ -120,9 +120,10 @@ src/controllers/  src/services/  src/repositories/  src/routes/
   module's internals. Mitigation: code review, `index.ts` as the only entry point, and optionally a
   lint rule (open question Q-R2).
 - **Cross-module checks need care to avoid cycles.** Blocking deletion of an event with bookings
-  means `events` must learn about bookings without depending on the `bookings` module. The options
-  (database restriction, an injected interface, or both) are open question Q-M3 in the architecture
-  doc.
+  means `events` must learn about bookings without depending on the `bookings` module. Decision D11
+  solves this with the shared schema: the foreign key's `ON DELETE RESTRICT` enforces the rule and
+  the events repository maps the database error to a clear API error. The trade-off is that this rule
+  lives in the database rather than in a service, so it is proven by integration tests, not unit tests.
 - **Shared database coupling.** Passing a transaction handle from `bookings` into `events` ties both
   modules to the same database. That is a conscious trade-off: it is what gives us simple, correct
   transactions. Splitting into services later would require redesigning these operations.
