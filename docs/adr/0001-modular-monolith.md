@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Proposed (awaiting aditya's approval) |
+| **Status** | Accepted (modular monolith chosen by aditya, 2026-12-12). Related open questions are tracked in the architecture doc. |
 | **Date** | 2026-12-12 |
 | **Decider** | aditya |
 | **Related** | [Architecture](../architecture.md) |
@@ -18,7 +18,8 @@ The relevant facts:
   booking record **atomically**. Cancelling must do the reverse. Getting this wrong means overbooking.
 - **The assessment rewards** TDD, clean code, SOLID and clear separation of concerns, and the design
   will be discussed in an interview.
-- **The stack is fixed:** Node.js, Express, TypeScript, PostgreSQL, Prisma.
+- **The stack is fixed:** Node.js, Express, TypeScript, PostgreSQL, Prisma (with Prisma Migrate),
+  Zod for request validation.
 - Running it locally must be easy for reviewers (backend and frontend setup instructions are a
   deliverable).
 
@@ -41,7 +42,16 @@ Allowed dependencies: `auth → users` and `bookings → events`. No cycles.
 
 Operations that span modules (booking, cancelling) run in **one database transaction**, with the
 owning module (`events`) exposing functions that take part in a transaction started by the caller
-(`bookings`).
+(`bookings`). Within that transaction:
+
+- Seats are reserved with an **atomic conditional update** (`seatsAvailable >= n`), backed by a
+  `CHECK (seatsAvailable >= 0)` constraint, so concurrent bookings cannot oversell.
+- Cancellation flips the status with a conditional update (`status = CONFIRMED`) and restores seats
+  only if that update changed a row, so a booking is cancelled, and its seats restored, exactly once.
+
+The single shared database also lets the schema protect cross-module rules directly: the
+`Booking → Event` foreign key is `ON DELETE RESTRICT`, so an event with bookings cannot be deleted
+and booking history is never cascade-deleted.
 
 ## Alternatives considered
 
@@ -96,7 +106,9 @@ src/controllers/  src/services/  src/repositories/  src/routes/
 
 - **One process, one database, one deploy.** Simple to run locally, test and explain.
 - **Booking consistency is straightforward:** a single PostgreSQL transaction plus an atomic
-  conditional update protects against overbooking (see architecture §8.3).
+  conditional update protects against overbooking and double cancellation (architecture §8.3).
+- **Database constraints can guard cross-module invariants** (seat count never negative, events
+  with bookings can't be deleted) because every module shares one schema.
 - **Business rules live in services** that receive repositories by constructor injection, so they can
   be unit-tested with fakes. This makes a clear Red-Green-Refactor history easy.
 - **Code is grouped by business capability**, so each module maps directly to a section of the brief.
@@ -107,6 +119,10 @@ src/controllers/  src/services/  src/repositories/  src/routes/
 - **Boundaries are enforced by convention**, not by the runtime. A developer can still import another
   module's internals. Mitigation: code review, `index.ts` as the only entry point, and optionally a
   lint rule (open question Q-R2).
+- **Cross-module checks need care to avoid cycles.** Blocking deletion of an event with bookings
+  means `events` must learn about bookings without depending on the `bookings` module. The options
+  (database restriction, an injected interface, or both) are open question Q-M3 in the architecture
+  doc.
 - **Shared database coupling.** Passing a transaction handle from `bookings` into `events` ties both
   modules to the same database. That is a conscious trade-off: it is what gives us simple, correct
   transactions. Splitting into services later would require redesigning these operations.
