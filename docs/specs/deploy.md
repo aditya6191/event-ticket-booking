@@ -4,7 +4,7 @@
 |---|---|
 | **Goal** | Deploy the app on free tiers: one Render web service (Express serves the API *and* the built React app) and a Neon PostgreSQL database |
 | **Why one service** | One URL and one origin, so no CORS (architecture S7) and no proxy between two hosts. `express.static` is part of Express, so no new library |
-| **Status** | Proposed to aditya (2026-12-13), built on the recommended option while waiting |
+| **Status** | Chosen by aditya (2026-12-13, D40) |
 
 ## Decisions
 
