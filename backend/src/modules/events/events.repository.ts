@@ -120,11 +120,6 @@ export class PrismaEventsRepository implements EventsRepository {
     }
   }
 
-  async findByCode(code: string): Promise<Event | null> {
-    const row = await this.prisma.event.findUnique({ where: { code } });
-    return row ? toEvent(row) : null;
-  }
-
   async findUpcoming(now: Date, search: EventSearch): Promise<Event[]> {
     const rows = await this.prisma.event.findMany({
       where: {

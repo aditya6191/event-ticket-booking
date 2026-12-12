@@ -52,7 +52,6 @@ export interface EventsRepository {
   update(id: string, details: EventDetails): Promise<Event | null>;
   /** False when the event doesn't exist. Throws ConflictError EVENT_HAS_BOOKINGS (D11). */
   delete(id: string): Promise<boolean>;
-  findByCode(code: string): Promise<Event | null>;
   /** Events with startsAt > now matching every filter, soonest first. */
   findUpcoming(now: Date, search: EventSearch): Promise<Event[]>;
   /** Runs `work` in one transaction (D29, D29a). */
