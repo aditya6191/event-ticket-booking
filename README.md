@@ -22,6 +22,7 @@ CHECK constraints.
 | [Development workflow](docs/development-workflow.md)            | TDD cycle, test infrastructure, branches, commits, AI co-authorship  |
 | [Slice 0 plan](docs/plans/slice-0.md)                           | How the project was set up, and why                                  |
 | [Specs](docs/specs/)                                            | The test scenarios and API decisions for each slice                  |
+| [Deployment](docs/deployment.md)                                | Render + Neon free tiers: how it is deployed and how to set it up    |
 | [Test report](docs/test-report/README.md)                       | Test counts, coverage and what the integration tests prove           |
 
 ## Prerequisites
@@ -148,7 +149,7 @@ Left out on purpose; the full list is in [architecture §13](docs/architecture.m
 - **Not production-hardened:** no rate limiting or security headers, the JWT is kept in
   `localStorage` and can't be revoked before it expires (1 hour), and registration reveals whether
   an email is already registered. `.env.example` values are for local use only.
-- **Not deployed.**
+- **Free hosting:** the deployed service sleeps after 15 minutes idle; the first visit then takes about a minute ([deployment](docs/deployment.md)).
 - **Admin features:** past events aren't listed on the admin screen, and an event with bookings
   can't be deleted or retired.
 - No pagination. `npm audit` reports advisories in a development-only dependency of the Prisma CLI.

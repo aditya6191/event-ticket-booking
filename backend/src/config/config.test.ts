@@ -25,6 +25,13 @@ describe('loadConfig', () => {
     });
   });
 
+  it('D6: reads the optional STATIC_DIR for serving the built frontend', () => {
+    expect(loadConfig({ ...validEnv, STATIC_DIR: '../frontend/dist' }).staticDir).toBe(
+      '../frontend/dist',
+    );
+    expect(loadConfig(validEnv).staticDir).toBeUndefined();
+  });
+
   it('C7: fails when JWT_SECRET is shorter than 32 characters', () => {
     expectConfigError({ ...validEnv, JWT_SECRET: 'short' }, 'JWT_SECRET');
   });

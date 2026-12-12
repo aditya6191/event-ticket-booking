@@ -1,0 +1,37 @@
+# Render Blueprint: one free web service that runs the API and serves the built React app
+# (docs/deployment.md). The database is a free Neon PostgreSQL; paste its connection string
+# into DATABASE_URL when Render asks.
+services:
+  - type: web
+    name: event-ticket-booking
+    runtime: node
+    plan: free
+    region: singapore
+    # Node 26.15.0 comes from .nvmrc. Dev dependencies are needed to build (TypeScript, Vite)
+    # and to migrate and seed (Prisma CLI, tsx), so they are installed despite NODE_ENV.
+    buildCommand: npm ci --include=dev && npm run build -w backend && npm run build -w frontend
+    # Free services can't use preDeployCommand, so migrations run at start. Both migrate and seed
+    # are safe to repeat: applied migrations are skipped, and the seed changes nothing once the
+    # admin and events exist.
+    startCommand: npm run db:deploy -w backend && npm run db:seed -w backend && npm start -w backend
+    healthCheckPath: /api/health
+    autoDeployTrigger: commit
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: STATIC_DIR
+        value: ../frontend/dist
+      - key: BCRYPT_COST
+        value: '12'
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: ADMIN_NAME
+        value: Admin
+      - key: SEED_SAMPLE_EVENTS
+        value: 'true'

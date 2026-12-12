@@ -64,6 +64,7 @@ Decisions made by aditya after the first review (2026-12-12). Each links to the 
 | D37 | aditya preserves the complete AI conversation histories throughout the project, not only at the end. | [development workflow §8](development-workflow.md) |
 | D38 | **Deadline mode (aditya, 2026-12-13):** the remaining open API questions (Q-A1, Q-A2, Q-E1 to Q-E8, Q-B4, Q-B6, Q-B7, Q-U2a to Q-U8, Q-D7) were settled with recommended defaults so implementation could continue without waiting. Each slice's spec in `docs/specs/` records the answer used; any can be overridden. | §12, [specs](specs/) |
 | D39 | **Final review fixes (aditya, 2026-12-13):** passwords are limited to 72 UTF-8 bytes at registration *and* login, with the same check in the frontend; `%`, `_` and `\` in search are literal characters; a body over 100 kB answers 413 `PAYLOAD_TOO_LARGE`; `npm ci` works before `.env` exists; LF line endings everywhere (`.gitattributes`). Production hardening, deployment and extra admin features are listed as limitations, not built. | §9.1, §6.3, §13 |
+| D40 | **Deployment (aditya, 2026-12-13):** one free Render web service in which Express also serves the built React app (`STATIC_DIR`), plus a free Neon PostgreSQL. One origin, so still no CORS; no new library (`express.static`). Migrations and the idempotent seed run at start, because free services have no pre-deploy step. | [deployment](deployment.md) |
 
 ---
 
@@ -155,7 +156,7 @@ approved before it was added.
 | S4 | Coverage and test report | The brief asks for a test report and high coverage | **Decided (D31):** `@vitest/coverage-v8`, Vitest JUnit/HTML reporters, Playwright HTML report |
 | S5 | Local PostgreSQL | Dev and integration tests need a running database | **Decided (D7):** Docker Compose |
 | S6 | Environment config | DB URL, JWT secret, token lifetime | **Decided ([slice 0 plan](plans/slice-0.md)):** Node's built-in `process.loadEnvFile()`, no dependency. Used by `server.ts`, `prisma.config.ts` and the seed. Values are validated once with Zod in `config/config.ts`. |
-| S7 | CORS | Only needed if frontend and backend run on different origins in production | **As built:** not needed. Vite's dev server and `vite preview` proxy `/api` to Express, so the browser sees one origin. A deployment would serve both from one domain or add CORS then (§13). |
+| S7 | CORS | Only needed if frontend and backend run on different origins in production | **As built:** not needed. Vite's dev server and `vite preview` proxy `/api` to Express, so the browser sees one origin. In production, Express serves the built app itself (D40), so it is one origin there too. |
 
 ---
 
@@ -763,7 +764,7 @@ are kept, with their answers, so the history stays visible.
 - **Q-R3. Decided:** S1, S2, S3 and S5 (D7), S4 (D31), S6 (slice 0 plan: `process.loadEnvFile`),
   S7 (not needed: Vite proxy).
 - **Q-R4. Decided (D34):** the assessment PDF is not committed.
-- **Q-R5. Not done:** deployment was optional and is left out (§13).
+- **Q-R5. Decided (D40):** Render plus Neon, one service; see [deployment.md](deployment.md).
 
 ### Assessment deliverables
 
@@ -790,10 +791,10 @@ Deliberately left out of this version (D39). None affects the rules in the brief
 - `npm audit` reports advisories in `effect`, a dependency of the Prisma **CLI** (development only,
   not in the running app). Prisma is not downgraded to silence it.
 
-**Deployment**
+**Deployment (D40)**
 
-- Not deployed. A deployment would serve the built SPA and the API from one origin (or add CORS),
-  run `prisma migrate deploy`, and use a managed PostgreSQL.
+- Free tiers: the service sleeps after 15 minutes idle and takes about a minute to wake, and
+  migrations run at start rather than as a separate release step.
 
 **Features**
 

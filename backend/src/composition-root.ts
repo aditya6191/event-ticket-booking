@@ -49,5 +49,6 @@ export function composeApp({ config, prisma, clock }: AppContext): Express {
       eventsRoutes(new EventsController(events), authenticated),
       bookingsRoutes(new BookingsController(bookings), authenticated),
     ],
+    staticDir: config.staticDir,
   });
 }

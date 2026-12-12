@@ -8,6 +8,8 @@ export interface Config {
   databaseUrl: string;
   jwtSecret: string;
   bcryptCost: number;
+  /** Folder with the built React app, served by Express in production (deploy spec DP-1). */
+  staticDir?: string | undefined;
 }
 
 /** Thrown when the environment can't produce a valid configuration. */
@@ -21,6 +23,7 @@ const envSchema = z.object({
   DATABASE_URL: z.string().min(1),
   JWT_SECRET: z.string().min(32, 'must be at least 32 characters'),
   BCRYPT_COST: z.coerce.number().int().min(4).max(15),
+  STATIC_DIR: z.string().min(1).optional(),
 });
 
 /**
@@ -42,10 +45,11 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     DATABASE_URL: databaseUrl,
     JWT_SECRET: jwtSecret,
     BCRYPT_COST: bcryptCost,
+    STATIC_DIR: staticDir,
   } = parsed.data;
   if (nodeEnv === 'test') assertTestDatabase(databaseUrl);
 
-  return { nodeEnv, port, databaseUrl, jwtSecret, bcryptCost };
+  return { nodeEnv, port, databaseUrl, jwtSecret, bcryptCost, staticDir };
 }
 
 /**
