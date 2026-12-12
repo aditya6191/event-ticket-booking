@@ -28,3 +28,18 @@ export function ticketCountProblem(input: string, seatsAvailable: number): strin
   if (tickets > seatsAvailable) return `Only ${seatsAvailable} seats are left.`;
   return null;
 }
+
+/** bcrypt, used by the server, only reads the first 72 bytes of a password. */
+const MAX_PASSWORD_BYTES = 72;
+
+/**
+ * Null when the password meets the server's rules (Q-U6), otherwise the message to show. The
+ * upper limit counts UTF-8 bytes, so "é" counts as 2 and many emoji as 4.
+ */
+export function passwordProblem(password: string): string | null {
+  if (password.length < 8) return 'Password must be at least 8 characters.';
+  if (new TextEncoder().encode(password).length > MAX_PASSWORD_BYTES) {
+    return 'Password is too long (at most 72 bytes; accented letters and emoji count as more than one).';
+  }
+  return null;
+}

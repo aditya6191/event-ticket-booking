@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | Agreed (2026-12-12): decisions D30 to D37 in the architecture decision log. The [slice 0 plan](plans/slice-0.md) is approved; set-up starts once the docs PR is merged. |
+| **Status** | Agreed (2026-12-12): decisions D30 to D37 in the architecture decision log. **Followed** for slices 0 to 8 and the final review fixes; brought up to date with what actually happened on 2026-12-13 (see §10). |
 | **Owner** | aditya |
-| **Related** | [Architecture](architecture.md) §10 (testing strategy), [Database design](database-design.md) §11 (planned integration tests) |
+| **Related** | [Architecture](architecture.md) §10 (testing strategy), [Database design](database-design.md) §11 (integration tests), [Test report](test-report/README.md) |
 
 The goal is to follow the assessment guidelines from the **very first implementation commit**, so
 the history itself shows how the project was built.
@@ -20,8 +20,8 @@ the history itself shows how the project was built.
 | Frequent commits with clear messages that narrate the journey | Small commits, Conventional Commit messages with a "why" body (§6) |
 | A co-author trailer on every commit where AI was used | Trailer rules and a check before every PR (§7) |
 | README with setup, screenshots and a "My AI Usage" section | Maintained as we go, finished in the last slice (§8) |
-| A test report | Generated from the test runners (§3.5, W-Q3) |
-| Complete, unedited AI chat history in `prompts/` | Exported by aditya at each milestone (§8) |
+| A test report | Generated from the test runners, summarised in [`docs/test-report/`](test-report/README.md) (§3.5) |
+| Complete, unedited AI chat history in `prompts/` | Exported and added by aditya (§8) |
 | First commit dated after receiving the assessment | Already true: the repository's first commit is from 2026-12-12 |
 
 ---
@@ -44,14 +44,17 @@ the history itself shows how the project was built.
    will be red then green with no refactor commit, and that's fine: the history should show how the
    code was actually developed, not a performed ritual.
 
-### 2.2 What a valid "red" looks like in TypeScript (Proposed)
+### 2.2 What a valid "red" looks like in TypeScript (as practised)
 
 A test that imports a function that doesn't exist fails at compile time, which says nothing about
-behaviour. Proposed rule: the red commit may add the **signature only** (types and a stub that
+behaviour. The rule used: the red commit may add the **signature only** (types and a stub that
 throws `new Error('Not implemented')`), so the type check passes and the tests fail on behaviour.
-The commit body states what failed, for example `Red: 4 failing (ticket count validation)`.
+The commit body states what failed, for example `Red: 4 failing (ticket count validation)`. Bug-fix
+reds add only tests against existing code, so they fail on behaviour without a stub. One later red
+commit (the frontend password check) imported a function that didn't exist yet, so its type check
+failed until the green commit; it is left as it was rather than rewriting pushed history.
 
-### 2.3 Order within a slice: inside-out (Proposed)
+### 2.3 Order within a slice: inside-out (as practised)
 
 1. **Service unit tests** for the business rules, with fake repositories and a fixed clock. Fast,
    and where most red-green cycles happen.
@@ -66,9 +69,11 @@ Project scaffolding and configuration (package setup, `tsconfig`, Vite, Docker C
 runner config) has no behaviour to test first. It goes in its own small `chore:` or `build:`
 commits, never mixed with feature commits, so the TDD history stays readable.
 
-### 2.5 Proposed slice order
+### 2.5 Slice order
 
-Each slice is one branch and one PR (§5).
+The plan was one branch and one PR per slice (§5). Slices 0 and the docs had their own PRs; under
+the deadline, slices 1 to 8 went into one PR (PR 4), each slice still with its own spec and its own
+red and green commits (§10).
 
 | # | Slice | Notes |
 |---|---|---|
@@ -77,14 +82,14 @@ Each slice is one branch and one PR (§5).
 | 2 | Database schema | Constraint tests first (IT-17, red), then the Prisma schema and migration with CHECKs (green). |
 | 3 | Users and auth | Register (name, normalised email), login, JWT middleware, role guard, admin seed script. |
 | 4 | Events | Create, list upcoming, search, update (no seats), delete (409 with bookings), add seats. |
-| 5 | Bookings | Book, my bookings, cancel, and the concurrency integration tests (IT-1 to IT-11). |
+| 5 | Bookings | Book, my bookings, cancel, and the concurrency integration tests (IT-1 to IT-19). |
 | 6 | Frontend | Vite + React + Tailwind scaffold first, then auth pages, event list and search, booking dialog, My Bookings, admin screens. |
 | 7 | End-to-end | Playwright journeys from architecture §10.2. |
 | 8 | Delivery | README, screenshots, test report, "My AI Usage", `prompts/`. |
 
 ---
 
-## 3. Testing infrastructure (Proposed, set up in slice 1)
+## 3. Testing infrastructure (as built, set up in slice 1)
 
 ### 3.1 Backend test runners
 
@@ -93,7 +98,11 @@ Each slice is one branch and one PR (§5).
 | `npm run test:unit` | Service and pure-function tests | None |
 | `npm run test:integration` | Repository and Supertest API tests | Test database |
 | `npm test` | Both | Test database |
+| `npm run test:coverage` | Both, with coverage | Test database |
 | `npm run typecheck` | `tsc --noEmit` | None |
+
+Run with `-w backend` from the root, or from `backend/`. The root `npm test`, `npm run typecheck`,
+`npm run lint`, `npm run format:check` and `npm run e2e` cover both packages.
 
 - **One Vitest config with two projects** (unit, integration), so each can run on its own.
 - **Integration tests run one file at a time** (`fileParallelism: false`), because they share one
@@ -122,16 +131,16 @@ database whose name ends in `_test`, so it can never truncate development data.
 ### 3.4 Frontend and end-to-end
 
 - **Component tests:** Vitest with the `jsdom` environment and React Testing Library. The API layer
-  is mocked with `vi.mock` on the frontend's own `api/` module. No extra mocking library.
-- **Playwright:** starts the backend against the test database (seeded with an admin and events far
-  in the future or past, since the browser can't use the controllable clock) and the built frontend,
-  then runs the journeys.
+  is mocked with `vi.spyOn` on the frontend's own `api` object. No extra mocking library.
+- **Playwright:** `npm run e2e` resets and seeds the test database (`backend/tests/e2e/prepare.ts`:
+  an admin and events far in the future, since the browser can't use the controllable clock), starts the backend and the built frontend, then runs the journeys. The first
+  run needs `npx -w frontend playwright install chromium`.
 
 ### 3.5 Coverage and the test report (Decided, D31)
 
 `@vitest/coverage-v8` for coverage, Vitest's JUnit and HTML reporters, and Playwright's HTML report.
-CI publishes them as build artefacts on every PR. At delivery, a summary goes in the README and the
-generated report goes in `docs/test-report/`.
+CI publishes them as build artefacts on every PR. The summary, with the latest counts and coverage,
+is in [`docs/test-report/`](test-report/README.md) and the README.
 
 ### 3.6 Lint, formatting and CI (Decided, D31)
 
@@ -156,7 +165,7 @@ are in the [slice 0 plan](plans/slice-0.md).
 
 - **`main` is the integration branch.** Every merge into it leaves all tests green. Individual red
   commits inside a merged slice are expected: they are the TDD evidence.
-- **One branch and one PR per slice.** Names follow the type: `feat/auth`, `feat/bookings`,
+- **One branch and one PR per slice** was the plan (see §10 for the deadline exception). Names follow the type: `feat/auth`, `feat/bookings`,
   `chore/scaffolding`, `docs/...`. Branches Claude pushes from this environment are named
   `claude/...`, which can't be changed from here. The PR title carries the readable name.
 - **Merge with a merge commit, never squash (D30).** Squash merging collapses a branch into one
@@ -234,8 +243,7 @@ AI-assisted commit has one:
 git log main..HEAD --format='%h %s%n    %(trailers:key=Co-authored-by,valueonly)'
 ```
 
-A `commit-msg` hook could enforce this automatically, but that is extra tooling and isn't proposed
-unless you want it.
+A `commit-msg` hook could enforce this automatically; it was not added (extra tooling).
 
 ### 7.4 The repository's first commit (Done)
 
@@ -279,3 +287,19 @@ carries the trailer.
 
 The slice 0 decisions (repository layout, environment loading and tool versions) are in the
 [slice 0 plan](plans/slice-0.md).
+
+---
+
+## 10. How it actually went
+
+| PR | Contents | Notes |
+|---|---|---|
+| 2 | Architecture, ADR, database design, this workflow | PR 1 was closed automatically by the `main` history fix (§5) |
+| 3 | Slice 0: tooling only | Planned commit order from the slice 0 plan |
+| 4 | Slices 1 to 8 | **Deadline mode (D38):** one branch and one PR instead of eight. Each slice still has its own spec in `docs/specs/`, written before its red commit, using recommended defaults for the open API questions instead of waiting for approval; aditya reviews them after the fact |
+| 5 | Final review fixes (D39) | Each bug fix is a `test` commit that reproduces it, then a `fix` commit. Tests for behaviour that already worked (duplicate-email race, IT-8) are `test` commits on their own |
+
+- There is one `refactor` commit. Refactor commits were only made when something needed cleaning
+  up (D33), and most cycles didn't.
+- The repository's first commit shows a later author time (13:06) than the commit after it
+  (13:01), a side effect of the history fix in §7.4. The order in `git log` is the real order.

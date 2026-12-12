@@ -2,14 +2,14 @@
 
 | | |
 |---|---|
-| **Status** | **Approved** by aditya (2026-12-12), with decisions up to D29 applied. D29a (4 second lock timeout, §7.7) approved the same day. Implementation follows this document. Changes from here on need aditya's approval and a decision-log entry. |
+| **Status** | **Approved** by aditya (2026-12-12), with decisions up to D29 applied. D29a (4 second lock timeout, §7.7) approved the same day. **Implemented** in `backend/prisma/` (schema, migration `20261212200514_init` with the hand-written CHECK constraints) and brought up to date with the code on 2026-12-13. |
 | **Owner** | aditya |
 | **Database** | PostgreSQL, accessed through Prisma, schema managed with Prisma Migrate |
-| **Related** | [Architecture](architecture.md) (decision log D1 to D37), [ADR 0001](adr/0001-modular-monolith.md) |
+| **Related** | [Architecture](architecture.md) (decision log D1 to D39), [ADR 0001](adr/0001-modular-monolith.md) |
 
-Labels follow the architecture doc: **Decided** (aditya's call, with its decision number),
-**Proposed** (a suggestion in this draft), **Open** (needs a decision). Open questions in this
-document are numbered **DB-Q1** onwards and collected in section 12.
+Decisions carry their number from the architecture doc's decision log. The questions raised while
+designing were numbered **DB-Q1** onwards; all are answered (section 12). Where the implementation
+differs from what was first written here, the text says so.
 
 ---
 
@@ -163,7 +163,7 @@ the brief's own wording ("confirmed or cancelled", "concert"). Prisma allows low
 |---|---|---|---|---|---|
 | `id` | `uuid` | No | Prisma `uuid()` (D19) | **PK** `events_pkey` | The brief's "unique ID". Used in URLs (`/api/events/:id`). |
 | `code` | `text` | No | | **UNIQUE** `events_code_key` | The brief's "event code". Trimmed and uppercased in the service before saving and before the duplicate check, on create and update (D18, D22). |
-| `name` | `text` | No | | | Searchable (partial match rules: Q-E2). |
+| `name` | `text` | No | | | Searchable (partial, case-insensitive, wildcards escaped: Q-E2). |
 | `venue` | `text` | No | | | Searchable. |
 | `category` | `event_category` | No | | enum | D12. |
 | `starts_at` | `timestamptz` | No | | | The brief's "date and time". Stored as an absolute instant (UTC). "Has started" means `now >= starts_at`, so at exactly `starts_at` it has started (D27). |
@@ -203,7 +203,7 @@ the brief. No index is added "just in case", because each one slows writes sligh
 | `events_code_key` | `events(code)` | Unique (automatic) | Duplicate-code check |
 | `events_starts_at_idx` | `events(starts_at)` | B-tree | `GET /api/events` (upcoming = `starts_at > now`, sorted by date), date-range search |
 | `bookings_pkey` | `bookings(id)` | PK (automatic) | Cancel |
-| `bookings_user_id_booked_at_idx` | `bookings(user_id, booked_at DESC)` | B-tree | `GET /api/bookings/me`, newest first (sort order is Q-B6) |
+| `bookings_user_id_booked_at_idx` | `bookings(user_id, booked_at DESC)` | B-tree | `GET /api/bookings/me`, newest first (Q-B6) |
 | `bookings_event_id_idx` | `bookings(event_id)` | B-tree | The `RESTRICT` check when an event is deleted. Without it, every event delete scans the whole bookings table. |
 
 There is deliberately **no unique index on `(user_id, event_id)`**: a user may book the same event
@@ -266,8 +266,9 @@ more than once (D20).
 - **The snapshot is consistent under concurrency.** The price is read from the locked event row, in
   the same transaction that writes the booking (section 7.2). An admin's price change running at the
   same moment waits for the lock.
-- **Arithmetic happens in `Decimal`**, in the service, never in JavaScript `number`. Prices leave the
-  API as strings such as `"499.00"` (D13).
+- **Arithmetic is exact, never in JavaScript `number`.** As built, the repository turns `DECIMAL`
+  values into decimal strings and `shared/money.ts` computes the total in integer paise (`bigint`).
+  Prices leave the API as strings such as `"499.00"` (D13).
 - **Precision (D14):** prices are `DECIMAL(10,2)` (up to ₹99,999,999.99), totals are
   `DECIMAL(12,2)` (up to ₹9,999,999,999.99), so a large booking doesn't overflow. A total can still
   exceed that in theory (a ₹9.99 crore ticket × 101 tickets). **Decided (D23):** the service checks
@@ -373,7 +374,7 @@ COMMIT;
 ```sql
 -- Before the transaction: load the booking by id (no lock).
 --   Not found              -> 404
---   user_id != caller      -> reject, not the owner (403 or 404: Q-A2 in the architecture doc)
+--   user_id != caller      -> reject, not the owner (403: Q-A2 in the architecture doc)
 -- user_id, event_id and tickets never change, so this read can't go stale.
 
 BEGIN;
@@ -491,8 +492,8 @@ Rules for every raw query:
 - **Use database names** (`events`, `seats_available`), because raw SQL bypasses Prisma's `@map`.
 - **UUID parameters work without a cast** with Prisma 7's `pg` adapter (verified, 7.8b). The SQL
   examples above show `::uuid` for clarity; either form is fine.
-- **Map results in the repository** into the same domain types the rest of the code uses (`Decimal`
-  for money, `Date` for timestamps, `bigint` for seats). Verified: raw queries return `uuid` as
+- **Map results in the repository** into the same domain types the rest of the code uses (decimal
+  strings for money, `Date` for timestamps, `bigint` for seats). Verified: raw queries return `uuid` as
   `string`, `bigint` as `bigint` and `timestamptz` as `Date` (7.8b).
 
 **`updated_at`.** Prisma's `@updatedAt` is filled in by the Prisma client on its own `update` and
@@ -529,7 +530,8 @@ short statements.
 `timeout: 5000` (5 seconds, Prisma's default, written out so it's visible in the code). If the
 transaction hasn't finished by then, Prisma rolls it back. Nothing is committed, so inventory and
 bookings are unchanged. The API returns **503 Service Unavailable** with error code `SERVICE_BUSY`
-and a `Retry-After: 1` header (proposed), so clients know to try again. Failing to get a connection
+so clients know to try again. (A `Retry-After` header was suggested here but not implemented; see
+architecture §13.) Failing to get a connection
 within `maxWait` (Prisma's default of 2 seconds) is treated the same way.
 
 **Design issue found and fixed (2026-12-12, D29a approved).** Testing Prisma 7.10.1
@@ -543,30 +545,30 @@ lock holder would hold requests indefinitely.
 **Fix:** the transaction helper starts every transaction with
 `SET LOCAL lock_timeout = '4s'`, a fixed SQL string with no user input. PostgreSQL then cancels a lock
 wait after 4 seconds with SQLSTATE `55P03` (`lock_not_available`), which Prisma reports as `P2010`.
-The helper maps that to the same `TransactionTimeoutError` and 503. Verified: with
+The helper maps that to the same `ServiceBusyError` and 503. Verified: with
 `lock_timeout = '400ms'`, the waiting request failed after about 430 ms with `55P03`. 4 seconds sits
 below the 5 second transaction timeout, so the lock wait is what fails first. `SET LOCAL` only lasts
 for that transaction, so it never leaks to other requests sharing the connection.
 
 **Guarantees (aditya, 2026-12-12):** whichever limit fires, the transaction is rolled back, no
 partial change survives (seats and bookings are exactly as before), and the client gets 503
-`SERVICE_BUSY`. These are tested in slice 5 (IT-19).
+`SERVICE_BUSY`. IT-19 tests both.
 
 **Timeouts are kept separate from business-rule failures:**
 
 | Failure | Raised by | Type in the code | HTTP |
 |---|---|---|---|
-| Event started, not enough seats, already cancelled, total too large, seat limit | The service, after validating under the lock | `DomainError` subclasses | 4xx (404, 403, 409/422) |
-| Transaction timed out or couldn't start | Prisma (`P2028`, transaction API error) | Translated by the shared transaction helper into `TransactionTimeoutError` | 503 |
-| Waited too long for a lock (D29a) | PostgreSQL (`55P03`, reported by Prisma as `P2010`) | Also `TransactionTimeoutError` | 503 |
+| Event started, not enough seats, already cancelled, total too large, seat limit | The service, after validating under the lock | `AppError` subclasses (`BusinessRuleError`, `NotFoundError`, `ForbiddenError`) | 4xx (404, 403, 422) |
+| Transaction timed out or couldn't start | Prisma (`P2028`, transaction API error) | Translated by the shared transaction helper into `ServiceBusyError` | 503 |
+| Waited too long for a lock (D29a) | PostgreSQL (`55P03`, reported by Prisma as `P2010`) | Also `ServiceBusyError` | 503 |
 | Anything else | | Unknown | 500, logged |
 
-The error middleware checks `DomainError` first, then `TransactionTimeoutError`, then falls back to
+The error middleware checks `AppError` first, then `ServiceBusyError`, then falls back to
 500. A business error thrown inside the transaction rolls it back and reaches the middleware
 unchanged, so it can never be reported as a timeout, and a timeout can never look like a business
 rule failure. IT-19 checks both directions.
 
-### 7.8 Verification so far (scratch PostgreSQL 16)
+### 7.8 Verification before implementation (scratch PostgreSQL 16)
 
 Checked outside the repo, with plain SQL and concurrent `psql` sessions using `pg_sleep` to force
 overlap. `clock_timestamp()` stood in for the injected clock. This is not the project's test suite,
@@ -677,7 +679,7 @@ them.
 | No booking once the event has started | — | `now >= starts_at` under the event lock, with a fresh `now` (D21, D27) |
 | Total too large | `DECIMAL(12,2)` overflow (`22003`) | Rejects first with 422, seats unchanged (D23) |
 | Booking record contents | `NOT NULL` columns, FKs, enums | Builds the record |
-| Total = price at booking × tickets | `bookings_total_price_matches` (D15) | `Decimal` arithmetic on the locked price |
+| Total = price at booking × tickets | `bookings_total_price_matches` (D15) | Exact paise arithmetic on the locked price (`shared/money.ts`) |
 | Cancel: owner only | `user_id` condition in the cancel `UPDATE` | Checks `user_id` before the transaction |
 | Cancel: before the event starts | — | `now >= starts_at` under the event lock, with a fresh `now` (D21, D27) |
 | Cancel: returns tickets, not twice | Conditional status update | Re-reads status under the event lock |
@@ -686,12 +688,17 @@ them.
 
 ---
 
-## 11. Planned database integration tests
+## 11. Database integration tests
 
 These run against the real PostgreSQL test database, because only a real database shows locking,
 constraints and time-zone behaviour. Concurrency tests drive two transactions at once by holding a
 lock in the test and controlling the injected clock, so they're deterministic, not timing-based.
-The concrete acceptance criteria for each are aditya's to confirm.
+
+**As built:** every case below is an integration test in `backend/tests/integration/` and is named
+by its id there, except IT-5 and IT-12. IT-12 is covered by the events API tests (a `+05:30` start
+is read back in UTC; a time with no offset is a 400). IT-5 can no longer happen as written, because
+an event can't be moved into the past (Q-E6, 422); the "event starts while the cancel waits" part is
+IT-3.
 
 | # | Scenario | Expected |
 |---|---|---|
@@ -714,7 +721,7 @@ The concrete acceptance criteria for each are aditya's to confirm.
 | IT-15 | Register `"  Alice@Example.COM "`, then log in as `alice@example.com`; register `ALICE@example.com` again | Login works; the duplicate is 409 |
 | IT-16 | Create event `" conf-26 "`, then create or update another event to `CONF-26` | Stored as `CONF-26`; the duplicate is 409 on both create and update |
 | IT-17 | Each CHECK and FK constraint, by writing an invalid row directly | Database rejects it (proves the migration contains it) |
-| IT-18 | `PUT /api/events/:id` with a `seatsAvailable` field | Rejected or ignored per Q-E7; seats unchanged |
+| IT-18 | `PUT /api/events/:id` with a `seatsAvailable` field | 400 (Q-E7: unknown field); seats unchanged |
 | IT-19 | A request waits for the event lock longer than the lock timeout because the test holds the lock | 503 `SERVICE_BUSY` after about 4 s, not when the lock is released; nothing changed. A business rule failure in the same set-up (event already started) still returns its own 4xx, not 503 |
 
 ---
@@ -725,10 +732,10 @@ The concrete acceptance criteria for each are aditya's to confirm.
 D29 (5 second timeout, 503). Earlier answers: DB-Q11 and DB-Q14 (D22), DB-Q12 (D23), DB-Q6 and DB-Q7
 (D24), DB-Q15 (D25), Q-D5 (D26), Q-B2 (D27), DB-Q13 (superseded by D21).
 
-Small defaults that will be pinned by tests when implemented, not decisions:
+Small defaults, now pinned by tests:
 
 - **Name rules (D26):** required, trimmed, non-empty, maximum 100 characters in the Zod schema.
 - **Lock mode:** `FOR UPDATE` rather than the weaker `FOR NO KEY UPDATE`. Both work here;
   `FOR UPDATE` is the familiar one.
-- **Prisma error codes and raw-query result types:** mostly verified (7.8b), confirmed by repository
+- **Prisma error codes and raw-query result types:** verified (7.8b) and confirmed by the
   integration tests.

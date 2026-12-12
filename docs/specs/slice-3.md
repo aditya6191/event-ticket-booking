@@ -11,7 +11,7 @@
 |---|---|---|
 | Q-U3 | Does register log the user in? | No. `201` with the user (`id`, `name`, `email`, `role`), never the hash. The frontend logs in next. |
 | Q-U8 | `role` (or any unknown field) sent to register | `400 VALIDATION_ERROR`. The schema is strict. |
-| Q-U6 | Password rules | 8 to 72 characters (bcrypt ignores anything after 72 bytes). |
+| Q-U6 | Password rules | At least 8 characters and at most 72 UTF-8 bytes (bcrypt ignores anything after 72 bytes, and characters such as "é" or emoji take 2 to 4 bytes). |
 | Q-U2a | Token lifetime | 1 hour. No refresh token (D5). |
 | Q-U5 | Where the role comes from | The token. Short-lived tokens and no demotion feature make this acceptable. |
 | Q-U7 | bcrypt cost | `BCRYPT_COST`: 12 in development, 4 in tests for speed. |
@@ -35,8 +35,12 @@
 | # | Request | Expect |
 |---|---|---|
 | A5 | `POST /api/auth/register` valid | 201, user without `passwordHash` |
-| A6 | Register with a missing name, bad email, 7-character password, or a `role` field | 400 `VALIDATION_ERROR` with per-field `details` |
+| A6 | Register with a missing name, bad email, 7-character password, a password over 72 UTF-8 bytes, or a `role` field | 400 `VALIDATION_ERROR` with per-field `details` |
+| A6b | Register with a password of exactly 72 UTF-8 bytes (36 × "é"), then log in with it | 201, then 200 |
 | A7 | Register `ALICE@example.com` after `alice@example.com` (IT-15) | 409 `EMAIL_TAKEN` |
+| A4b | Log in with a registered 72-byte password plus extra characters (bcrypt alone would accept it) | 401 `INVALID_CREDENTIALS` |
+| A7b | Five concurrent registrations of the same email | One 201, four 409 `EMAIL_TAKEN`, one row |
+| A7c | Repository `create` with an email that already exists (the path a lost race takes, P2002) | `ConflictError EMAIL_TAKEN` |
 | A8 | Log in, then call a protected route with the token | 200 |
 | A9 | Protected route with no token, a malformed token, or an expired token | 401 `UNAUTHORIZED` |
 | A10 | Admin-only route with a user token / admin token | 403 `FORBIDDEN` / 200 |

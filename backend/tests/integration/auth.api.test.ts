@@ -6,6 +6,8 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../src/app.js';
 import { loadConfig } from '../../src/config/config.js';
 import { JwtTokenService } from '../../src/modules/auth/index.js';
+import { PrismaUsersRepository } from '../../src/modules/users/index.js';
+import { ConflictError } from '../../src/shared/errors/app-errors.js';
 import { requireAuth, requireRole } from '../../src/shared/http/auth-middleware.js';
 import { disconnectTestPrisma, resetDatabase, testPrisma } from '../helpers/db.js';
 import { buildTestApp } from '../helpers/test-app.js';
@@ -35,6 +37,8 @@ describe('POST /api/auth/register', () => {
     ['an invalid email', { ...alice, email: 'not-an-email' }, 'email'],
     ['a 7-character password', { ...alice, password: '1234567' }, 'password'],
     ['a 73-character password', { ...alice, password: 'x'.repeat(73) }, 'password'],
+    // 37 characters but 73 UTF-8 bytes: bcrypt would silently ignore everything after byte 72.
+    ['a password over 72 bytes', { ...alice, password: 'é'.repeat(36) + 'X' }, 'password'],
     ['a role field', { ...alice, role: 'admin' }, 'role'],
   ])('A6: rejects %s with 400', async (_case, body, field) => {
     const res = await request(buildTestApp()).post('/api/auth/register').send(body);
@@ -45,6 +49,19 @@ describe('POST /api/auth/register', () => {
       expect.arrayContaining([expect.objectContaining({ field })]),
     );
     expect(await testPrisma().user.count()).toBe(0);
+  });
+
+  it('A6b: accepts a password of exactly 72 UTF-8 bytes and logs in with it', async () => {
+    const app = buildTestApp();
+    const password = 'é'.repeat(36); // 36 characters, 72 bytes: the most bcrypt can use.
+
+    const registered = await request(app)
+      .post('/api/auth/register')
+      .send({ ...alice, password });
+    const login = await request(app).post('/api/auth/login').send({ email: alice.email, password });
+
+    expect(registered.status).toBe(201);
+    expect(login.status).toBe(200);
   });
 
   it('A7: rejects the same email in another case with 409 (IT-15)', async () => {
@@ -59,6 +76,34 @@ describe('POST /api/auth/register', () => {
 
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe('EMAIL_TAKEN');
+  });
+
+  it('A7b: concurrent registrations of one email create one user; the rest get 409', async () => {
+    const app = buildTestApp();
+
+    const responses = await Promise.all(
+      Array.from({ length: 5 }, () => request(app).post('/api/auth/register').send(alice)),
+    );
+
+    const statuses = responses.map((r) => r.status).sort();
+    expect(statuses).toEqual([201, 409, 409, 409, 409]);
+    for (const r of responses.filter((r) => r.status === 409)) {
+      expect(r.body.error.code).toBe('EMAIL_TAKEN');
+    }
+    expect(await testPrisma().user.count()).toBe(1);
+  });
+
+  it('A7c: when the service check is raced past, the unique index gives EMAIL_TAKEN', async () => {
+    // Calls the repository directly, so the service's findByEmail check can't catch the
+    // duplicate first: this is the path a lost race takes.
+    const users = new PrismaUsersRepository(testPrisma());
+    const user = { email: alice.email, name: 'Alice', passwordHash: 'hash', role: 'user' as const };
+    await users.create(user);
+
+    await expect(users.create(user)).rejects.toMatchObject({
+      constructor: ConflictError,
+      code: 'EMAIL_TAKEN',
+    });
   });
 });
 
@@ -83,6 +128,22 @@ describe('POST /api/auth/login', () => {
     const res = await request(app)
       .post('/api/auth/login')
       .send({ email: alice.email, password: 'wrong password' });
+
+    expect(res.status).toBe(401);
+    expect(res.body.error.code).toBe('INVALID_CREDENTIALS');
+  });
+
+  it('A4b: rejects a login password over 72 bytes even when its first 72 bytes match', async () => {
+    const app = buildTestApp();
+    const password = 'é'.repeat(36);
+    await request(app)
+      .post('/api/auth/register')
+      .send({ ...alice, password });
+
+    // bcrypt would only compare the first 72 bytes, so without a check this would log in.
+    const res = await request(app)
+      .post('/api/auth/login')
+      .send({ email: alice.email, password: password + 'anything' });
 
     expect(res.status).toBe(401);
     expect(res.body.error.code).toBe('INVALID_CREDENTIALS');

@@ -45,10 +45,6 @@ export class InMemoryEventsRepository implements EventsRepository {
     return Promise.resolve(this.events.length < before);
   }
 
-  findByCode(code: string): Promise<Event | null> {
-    return Promise.resolve(this.events.find((e) => e.code === code) ?? null);
-  }
-
   findUpcoming(now: Date, _search: EventSearch): Promise<Event[]> {
     return Promise.resolve(this.events.filter((e) => e.startsAt > now));
   }

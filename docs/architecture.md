@@ -2,20 +2,21 @@
 
 | | |
 |---|---|
-| **Status** | Draft for review. Decisions taken so far are in the [decision log](#decision-log). Everything else is still Proposed or Open. The database design is in [database-design.md](database-design.md). |
+| **Status** | **Implemented** (as built, 2026-12-13). Every question raised while designing is now answered: see the [decision log](#decision-log) and [section 12](#12-open-questions-all-resolved). Limits of the current version are in [section 13](#13-known-limitations-and-future-improvements). The database design is in [database-design.md](database-design.md). |
 | **Owner** | aditya |
 | **Source of requirements** | The assessment brief, *TDD Kata: Event Ticket Booking System* (PDF) |
 | **Related decisions** | [ADR 0001: Modular monolith](adr/0001-modular-monolith.md) |
 
-This document describes how the application will be structured before any code is written. It records
-what has been **decided**, what is **proposed** (a suggestion that still needs approval), and what is
-**open** (a question the brief does not answer). Section 12 collects every open question in one place.
+This document was written before any code, to agree how the application would be structured. It
+has since been brought up to date with what was actually built. Where the design changed during
+implementation, the text says so, so the history of a decision stays visible.
 
 Labels used throughout:
 
-- **Decided**: chosen by aditya.
-- **Proposed**: a suggestion from this draft. Needs approval before implementation.
-- **Open**: the brief is silent or ambiguous. Needs a decision, not an assumption.
+- **Decided**: chosen by aditya, before or during implementation.
+- **As built**: how the implementation settled a point that the design left as a proposal.
+
+Section 12 lists every question the brief left open, with the answer that was implemented.
 
 ## Decision log
 
@@ -61,7 +62,8 @@ Decisions made by aditya after the first review (2026-12-12). Each links to the 
 | D35 | **API-level open questions are settled at the start of the slice they affect**, not up front. | §12 |
 | D36 | **The database design is approved.** | [database design](database-design.md) |
 | D37 | aditya preserves the complete AI conversation histories throughout the project, not only at the end. | [development workflow §8](development-workflow.md) |
-| D38 | **Deadline mode (aditya, 2026-12-13):** the remaining open API questions (Q-A1, Q-A2, Q-E1 to Q-E8, Q-B4, Q-B6, Q-B7, Q-U2a to Q-U8, Q-D7) were settled with recommended defaults so implementation could continue without waiting. Each slice's spec in `docs/specs/` records the answer used; any can be overridden. | [specs](specs/) |
+| D38 | **Deadline mode (aditya, 2026-12-13):** the remaining open API questions (Q-A1, Q-A2, Q-E1 to Q-E8, Q-B4, Q-B6, Q-B7, Q-U2a to Q-U8, Q-D7) were settled with recommended defaults so implementation could continue without waiting. Each slice's spec in `docs/specs/` records the answer used; any can be overridden. | §12, [specs](specs/) |
+| D39 | **Final review fixes (aditya, 2026-12-13):** passwords are limited to 72 UTF-8 bytes at registration *and* login, with the same check in the frontend; `%`, `_` and `\` in search are literal characters; a body over 100 kB answers 413 `PAYLOAD_TOO_LARGE`; `npm ci` works before `.env` exists; LF line endings everywhere (`.gitattributes`). Production hardening, deployment and extra admin features are listed as limitations, not built. | §9.1, §6.3, §13 |
 
 ---
 
@@ -142,8 +144,8 @@ auth, React with Tailwind.
 
 ### 2.1 Gaps in the stack
 
-Building the features in the brief needed a few things the original stack did not cover. **Nothing
-marked Open will be added without approval.**
+Building the features in the brief needed a few things the original stack did not cover. Each was
+approved before it was added.
 
 | # | Need | Why it's needed | Status |
 |---|---|---|---|
@@ -152,8 +154,8 @@ marked Open will be added without approval.**
 | S3 | React component tests | Vitest runs them, but rendering and querying components needs a helper | **Decided (D7):** React Testing Library (it needs a DOM environment such as jsdom, which comes with it in practice; flagged so it is not a surprise) |
 | S4 | Coverage and test report | The brief asks for a test report and high coverage | **Decided (D31):** `@vitest/coverage-v8`, Vitest JUnit/HTML reporters, Playwright HTML report |
 | S5 | Local PostgreSQL | Dev and integration tests need a running database | **Decided (D7):** Docker Compose |
-| S6 | Environment config | DB URL, JWT secret, token lifetime | **Open, proposed in the [slice 0 plan](plans/slice-0.md):** (a) `dotenv` (b) Node's built-in `process.loadEnvFile()` / `--env-file`, no dependency. Prisma 7 no longer loads `.env` by itself, so this is needed from the first Prisma command. |
-| S7 | CORS | Only needed if frontend and backend run on different origins in production | **Open:** (a) `cors` package (b) avoid it: Vite dev proxy locally, and serve the built SPA from Express or the same domain in production |
+| S6 | Environment config | DB URL, JWT secret, token lifetime | **Decided ([slice 0 plan](plans/slice-0.md)):** Node's built-in `process.loadEnvFile()`, no dependency. Used by `server.ts`, `prisma.config.ts` and the seed. Values are validated once with Zod in `config/config.ts`. |
+| S7 | CORS | Only needed if frontend and backend run on different origins in production | **As built:** not needed. Vite's dev server and `vite preview` proxy `/api` to Express, so the browser sees one origin. A deployment would serve both from one domain or add CORS then (§13). |
 
 ---
 
@@ -172,24 +174,24 @@ marked Open will be added without approval.**
 - The backend is the **single source of truth** for every business rule. The frontend may hide or
   disable controls for good UX, but never relies on that for correctness.
 
-### 3.1 Repository layout (Proposed)
+### 3.1 Repository layout (Decided)
 
-A single Git repository with two independent packages. No monorepo tooling, each package has its own
-`package.json`.
+A single Git repository using **npm workspaces** (`backend`, `frontend`): one root `package.json`,
+one lockfile, one `npm ci`, and root scripts that run both packages. No other monorepo tooling.
 
 ```
 /
 ├── backend/            Express API
 ├── frontend/           React SPA
 ├── docker-compose.yml  Local PostgreSQL (dev and test databases)
-├── docs/               This document, ADRs, the assessment brief
+├── docs/               This document, ADRs, specs, test report, screenshots (the brief PDF is not committed, D34)
 ├── prompts/            AI chat history (required deliverable)
+├── package.json        Workspace root: shared scripts and dev tooling
 └── README.md
 ```
 
-**Open (Q-R1), proposed in the [slice 0 plan](plans/slice-0.md):** two separate packages (above) or npm workspaces with a shared root `package.json`?
-Workspaces would let the frontend import shared API types, but adds setup. The simpler option is
-proposed.
+The frontend does not import backend types: its API types are written by hand in
+`frontend/src/api/types.ts`, so the two packages stay independent.
 
 ---
 
@@ -221,7 +223,7 @@ Why this split:
   repository, not every service.
 - It satisfies the project rule that business logic stays separate from controllers, routes and DB access.
 
-### 4.2 Folder structure (Proposed)
+### 4.2 Folder structure (as built)
 
 ```
 backend/
@@ -233,10 +235,13 @@ backend/
 │   ├── server.ts               Starts listening. Only entry point with side effects.
 │   ├── composition-root.ts     Creates repositories and services, wires them together.
 │   ├── config/                 Reads and validates environment variables once.
+│   ├── generated/prisma/       Prisma client, generated (git-ignored)
 │   ├── shared/
-│   │   ├── errors/             Domain error classes (NotFound, Conflict, ValidationError, ...)
-│   │   ├── http/               Error-handling middleware, auth middleware, role guard
-│   │   └── db/                 The single PrismaClient instance, transaction helper
+│   │   ├── clock.ts            Injected clock (D19)
+│   │   ├── money.ts            Exact decimal-string arithmetic in integer paise
+│   │   ├── errors/             AppError subclasses (ValidationError, NotFoundError, ...) and ServiceBusyError
+│   │   ├── http/               Error handler, auth middleware and role guard, validation helper, JSON helpers
+│   │   └── db/                 The single PrismaClient, transaction helper, Prisma error helpers
 │   └── modules/
 │       ├── auth/
 │       ├── users/
@@ -249,18 +254,24 @@ backend/
 │           ├── bookings.validation.ts
 │           ├── bookings.types.ts
 │           ├── index.ts                    The module's public API
-│           └── __tests__/
+│           └── bookings.service.test.ts    Unit tests sit next to the file they test
 └── tests/
-    └── integration/            Supertest tests against a real test database
+    ├── fakes/                  In-memory repositories and fake auth for unit tests
+    ├── helpers/                Test database, app builder, builders, lock and clock helpers
+    ├── setup/                  Migrates and resets the test database
+    ├── integration/            Supertest tests against a real test database
+    └── e2e/                    Prepares and serves the backend for Playwright
 ```
 
-### 4.3 Wiring (Proposed)
+The `users` module has no routes or service of its own: it is a repository and types used by `auth`.
+
+### 4.3 Wiring (Decided)
 
 Dependencies are wired **by hand** in `composition-root.ts` using constructor injection. No DI
 container library. The app is small enough that a container would add indirection without benefit,
 and hand wiring is easy to explain.
 
-### 4.4 Module boundary rules (Proposed)
+### 4.4 Module boundary rules (Decided)
 
 1. A module is used from outside **only through its `index.ts`**. Reaching into another module's files
    is not allowed.
@@ -274,9 +285,8 @@ bookings ──▶ events
 (events and users depend on no other module)
 ```
 
-4. Enforcement is by convention and code review. **Open (Q-R2):** add an ESLint rule to enforce
-   boundaries automatically (e.g. `eslint-plugin-boundaries` or the built-in `no-restricted-imports`)?
-   The built-in rule needs no new dependency.
+4. Enforcement is by convention and code review. An ESLint rule (`no-restricted-imports`) could
+   enforce it automatically; it was not added (Q-R2, §13).
 
 ---
 
@@ -289,10 +299,9 @@ bookings ──▶ events
 - **Endpoints:** none in the brief.
 - **Does not:** hash passwords or issue tokens (that is `auth`).
 
-**Discussion point (Q-M1):** with no endpoints, `users` is a thin module. Keeping it separate from
-`auth` is still worthwhile because "who a user is" and "how they prove it" change for different
-reasons (Single Responsibility). The alternative is folding it into `auth` to reduce files. Keeping it
-separate is the current plan, since it was part of the chosen module list.
+**Q-M1 (as built):** with no endpoints, `users` is a thin module (a repository and its types). It
+stays separate from `auth` because "who a user is" and "how they prove it" change for different
+reasons (Single Responsibility), and it was part of the chosen module list.
 
 ### 5.2 `auth`
 
@@ -311,7 +320,6 @@ separate is the current plan, since it was part of the chosen module list.
   returns its start time, price and seats; `reserveSeats(tx, eventId, n)`; `releaseSeats(tx, eventId, n)`.
 - **Rules enforced here:** unique event code; event deletion is blocked when the event has bookings
   (D3); any rules on add-seats input.
-- **Exposes to `bookings`:** read an event, and **reserve / release seats** inside a transaction it is given.
 - **Needs from `bookings`:** a way to ask "does this event have bookings?" before deleting. See the
   dependency note below.
 
@@ -355,10 +363,10 @@ module ownership don't have to match. The `bookings` router is mounted for that 
 
 - REST over HTTP, JSON request and response bodies, under the `/api` prefix exactly as the brief lists.
 - The access token is sent as `Authorization: Bearer <token>` on every protected request.
-- **Local development (Proposed):** Vite's dev server proxies `/api` to the Express port, so the
-  browser sees one origin and CORS is not needed (see S7).
+- **Local development (as built):** Vite's dev server (and `vite preview`) proxies `/api` to the
+  Express port, so the browser sees one origin and CORS is not needed (see S7).
 
-### 6.2 Response and error format (Proposed)
+### 6.2 Response and error format (as built)
 
 Success responses return the resource directly (e.g. an event object, or an array of events).
 
@@ -377,48 +385,49 @@ Errors always use one shape, so the frontend can show a clear message for any fa
 `code` is a stable machine-readable string for tests and frontend logic. `message` is for people.
 `details` carries per-field validation errors.
 
-### 6.3 Status codes (Proposed)
+### 6.3 Status codes (as built)
 
 | Situation | Status |
 |---|---|
 | Created (register, create event, booking) | 201 |
 | OK (reads, update, cancel, add seats) | 200 |
 | Deleted | 204 |
-| Malformed or invalid input (e.g. `tickets: 0`, `tickets: 1.5`) | 400 |
+| Malformed or invalid input (e.g. `tickets: 0`, `tickets: 1.5`, unknown field, bad JSON) | 400 |
 | Missing or invalid token | 401 |
 | Valid token but wrong role, or cancelling someone else's booking | 403 |
 | Event or booking doesn't exist | 404 |
-| Duplicate event code, duplicate email | 409 |
-| Business rule broken on valid input (not enough seats, event already started, already cancelled) | 409 or 422, see Q-A1 |
+| Duplicate event code, duplicate email; deleting an event that has bookings | 409 |
+| Request body over 100 kB | 413 `PAYLOAD_TOO_LARGE` |
+| Business rule broken on valid input (not enough seats, event already started, already cancelled, event in the past) | 422 |
 | Booking total too large for `DECIMAL(12,2)` (D23) | 422 |
-| Transaction timed out or couldn't start, e.g. waiting for an event lock (D29) | 503 `SERVICE_BUSY` |
+| Transaction timed out or couldn't start, e.g. waiting for an event lock (D29, D29a) | 503 `SERVICE_BUSY` |
+| Anything unexpected | 500 `INTERNAL_ERROR`, generic message, logged |
 
-**Open (Q-A1):** use 409 Conflict or 422 Unprocessable Content for business-rule failures? Either is
-defensible. The important part is choosing one and using it everywhere.
+**Q-A1 (D38):** 422 for every business-rule failure, 409 only for conflicts with existing data
+(duplicates, delete blocked).
 
-**Open (Q-A2):** for "cancel someone else's booking", return 403 (honest) or 404 (does not reveal
-that the booking exists)?
+**Q-A2 (D38):** cancelling someone else's booking is 403. A booking id is a random UUID, so the
+honest answer reveals nothing useful.
 
-### 6.4 Frontend structure (Proposed)
+### 6.4 Frontend structure (as built)
 
 ```
 frontend/src/
-├── api/              One fetch wrapper (base URL, token header, error parsing) + one file per module
-├── auth/             Auth context: current user, token, login/logout
-├── routes/           React Router route table, protected-route and admin-route guards
-├── features/
-│   ├── auth/         Login and Register pages
-│   ├── events/       Event list, search/filter, event card, book dialog
-│   ├── bookings/     My Bookings page
-│   └── admin/        Event form, add-seats form
-├── components/       Shared UI (buttons, inputs, layout)
+├── api/              client.ts (fetch wrapper: token header, error parsing), endpoints.ts, types.ts
+├── auth/             AuthContext: current user, token in localStorage, login/register/logout
+├── pages/            Login, Register, Events (list + search + book), My Bookings, Admin events
+├── components/       Layout, EventCard, BookingDialog, SearchFilters, EventForm, Modal, ui (buttons, inputs)
+├── lib/              rules.ts (Book/Cancel availability, ticket and password checks), format, errors, useAsync
+├── App.tsx           Route table with logged-in and admin-only guards
 └── main.tsx
 ```
 
+The design proposed a `features/` and `routes/` split; with five screens, flat `pages/` and
+`components/` folders turned out simpler.
+
 - Uses the browser's `fetch` API. No HTTP client library.
-- Server data is loaded with small custom hooks. **Open (Q-F1):** a data-fetching library (e.g.
-  TanStack Query) would handle caching and refetching after a booking, but it is new technology. The
-  proposal is to start without one.
+- Server data is loaded with one small custom hook, `useAsync`, with an explicit reload after a
+  booking or cancellation. No data-fetching library (Q-F1).
 - "Book" disabled state: computed from `seatsAvailable === 0` or `startsAt <= now`. The server
   enforces the same rules, so a stale page can't overbook.
 - "Cancel" shown when `status === confirmed` and the event has not started.
@@ -430,8 +439,8 @@ frontend/src/
 ## 7. Data model
 
 The full database design, with the ER diagram, data dictionary, constraints, indexes and how the
-schema supports concurrent bookings, is in **[database-design.md](database-design.md)**. It is under
-review, and no Prisma schema or migration will be written until it is approved.
+schema supports concurrent bookings, is in **[database-design.md](database-design.md)** (approved,
+D36, and implemented in `backend/prisma/`).
 
 Summary: three tables (`users`, `events`, `bookings`) and three enums (`user_role`,
 `event_category`, `booking_status`). A booking references one user and one event, both with
@@ -439,10 +448,11 @@ Summary: three tables (`users`, `events`, `bookings`) and three enums (`user_rol
 snapshot: `unitPrice` and `totalPrice`, with a database check that one equals the other times
 `tickets` (D15). Cancellation is a status change, never a delete.
 
-**Money in code.** Prisma returns `DECIMAL` columns as `Decimal` objects, not JavaScript numbers.
-`totalPrice` must be computed with `Decimal` arithmetic (`unitPrice.mul(tickets)`), never by
-converting to `number` first, or the floating-point problem comes back in the application layer.
-Prices go over JSON as decimal strings (D13), so they stay exact end to end.
+**Money in code (as built).** Prisma returns `DECIMAL` columns as `Decimal` objects, not JavaScript
+numbers. The repositories turn them into decimal strings, and `shared/money.ts` does the arithmetic
+in integer paise (`bigint`): `totalPrice = unitPrice × tickets` is exact and never goes through a
+floating-point `number`. This replaced the `Decimal.mul` idea in the draft because it keeps Prisma
+types out of the services. Prices go over JSON as decimal strings (D13), so they stay exact end to end.
 
 **Constraints Prisma can't declare.** Prisma's schema language has no `CHECK` constraints. They are
 added by editing the SQL of the Prisma Migrate migration that creates the table, which Prisma
@@ -452,7 +462,7 @@ supports. This is worth knowing for the interview: the schema file alone won't s
 
 ## 8. Database access
 
-### 8.1 Rules (Proposed)
+### 8.1 Rules (as built)
 
 - **One `PrismaClient`** for the process, created in `shared/db`.
 - **Only repositories import Prisma.** Services and controllers never do.
@@ -460,7 +470,8 @@ supports. This is worth knowing for the interview: the schema file alone won't s
 - **Separate databases** for development and tests, so tests can wipe data freely. Both run in the
   Docker Compose PostgreSQL container (D7).
 - **Seed script** (`prisma/seed.ts`, run with Prisma's seed command) creates the admin user from
-  environment variables (D4). Whether it also creates sample events is **Open (Q-D7)**.
+  environment variables (D4). With `SEED_SAMPLE_EVENTS=true` it also creates sample events for
+  reviewers (Q-D7, D38). Running it twice changes nothing.
 
 ### 8.2 Transactions
 
@@ -535,36 +546,36 @@ themselves are plain functions of (locked event, booking, `now`), so they get fa
 
 ## 9. Authentication and authorization
 
-### 9.1 Flow (Proposed)
+### 9.1 Flow (as built)
 
 1. **Register:** validate input (name, email, password; D26) → normalise the email: trim, lowercase
    (D22) → check email not taken → bcrypt-hash the password → create user with role `user`, always
-   (D4) → respond with the user (never the hash). The register schema has no
-   `role` field, so a client can't set it. **Open (Q-U8):** if a client sends `role` anyway, reject
-   the request with 400, or silently ignore the field? **Open (Q-U3):** also log the user in by
-   returning a token?
-2. **Login:** normalise the email the same way (D22) → find user by email → `bcrypt.compare` → on success, sign a JWT → respond with the token
-   and basic user info. On failure, return one generic "invalid email or password" message so the API
-   does not reveal which emails are registered.
+   (D4) → respond 201 with the user (never the hash), and no token: the frontend logs in right after
+   (Q-U3). The register schema is strict, so a `role` field (or any unknown field) is a 400 (Q-U8).
+   Passwords are 8 characters to **72 UTF-8 bytes**: bcrypt ignores everything after byte 72, and
+   "é" or an emoji take 2 to 4 bytes (Q-U6, D39).
+2. **Login:** normalise the email the same way (D22) → find user by email → verify the password →
+   on success, sign a JWT → respond with the token and the user. A password over 72 bytes is always
+   wrong, so bcrypt never gets to compare only its first 72 bytes (D39). On failure, return one
+   generic "invalid email or password" message.
 3. **Protected request:** `requireAuth` middleware reads the `Bearer` token, verifies signature and
    expiry, and attaches `{ userId, role }` to the request. Invalid or missing token → 401.
 4. **Admin request:** `requireRole('admin')` runs after `requireAuth`. Wrong role → 403.
 5. **Ownership** ("only the user who made it can cancel") is a **business rule**, so it is checked in
    the `bookings` service, not in middleware.
 
-### 9.2 Token contents (Proposed)
+### 9.2 Token contents (as built)
 
-`{ sub: userId, role, iat, exp }`. Signed with HS256 and a secret from environment config. No personal
-data in the token.
+`{ sub: userId, role, iat, exp }`, valid for 1 hour. Signed with HS256 and `JWT_SECRET` (at least 32
+characters, checked at startup); verification pins HS256. No personal data in the token.
 
-### 9.3 Decisions needed
+### 9.3 Decisions
 
 - **Q-U1. How does an admin come into existence? Decided (D4):** a seed script creates the admin
   from environment variables. Registration never creates an admin.
 - **Q-U2. Token lifetime and refresh. Decided (D5):** short-lived access tokens, no refresh tokens.
-  The user logs in again when the token expires. **Still open:** the exact expiry, decided during
-  auth work.
-- **Q-U4. Where the frontend stores the token. Open, deferred to auth work (D5).** (a) `localStorage`: survives reload, but readable by
+  The user logs in again when the token expires. Expiry: **1 hour** (Q-U2a, D38).
+- **Q-U4. Where the frontend stores the token. Decided (D38): `localStorage`.** The options were (a) `localStorage`: survives reload, but readable by
   any script if there is ever an XSS bug, (b) memory only: safer, but the user is logged out on
   reload, (c) an `httpOnly` cookie set by the server: not readable by scripts, but brings CSRF
   protection and cookie config into scope, and changes how the API sends the token. This is a real
@@ -572,10 +583,11 @@ data in the token.
   option (b) would log users out on every page reload, so in practice the choice is (a) or (c).
 - **Q-U5. Role freshness.** If the role is read from the token, a user demoted from admin stays admin
   until the token expires. Reading the role from the database on each request avoids that at the cost
-  of a query. With short-lived tokens and no demotion feature, reading from the token is likely fine.
+  of a query. **Decided (D38):** read from the token; there is no demotion feature and tokens last 1 hour.
 - **Q-U6. Password and email rules.** Emails: **Decided (D18, D22)**, trimmed and lowercased in the
-  service before saving and before lookup at login. **Still open:** minimum password length or other password rules.
-- **Q-U7. bcrypt cost factor.** 10 to 12 is typical. Lower it in tests to keep the suite fast?
+  service before saving and before lookup at login. Passwords: **at least 8 characters, at most 72
+  UTF-8 bytes** (D38, D39), checked by the API and, for a quick answer, by the register page.
+- **Q-U7. bcrypt cost factor. Decided (D38):** 12, and 4 in tests (`BCRYPT_COST`) to keep the suite fast.
 - **Logout** is client-side only (discard the token). Server-side revocation is out of scope unless
   you want it.
 
@@ -588,10 +600,10 @@ data in the token.
 - aditya defines the expected behaviour and test scenarios first. Tests are written to those
   scenarios, they fail (**Red**), the minimum code makes them pass (**Green**), then the code is
   cleaned up with tests still passing (**Refactor**).
-- **Commit at each step** so the history shows the cycle, e.g. `test: ...` (red), `feat: ...` (green),
-  `refactor: ...`. The brief specifically looks for this.
-- The detailed workflow (TDD cycle, test infrastructure, branches, commits, AI co-authorship) is
-  proposed in [development-workflow.md](development-workflow.md).
+- **Commit at each step** so the history shows the cycle, e.g. `test: ...` (red), `feat: ...` or
+  `fix: ...` (green), and `refactor: ...` only when there was something real to clean up.
+- The detailed workflow (TDD cycle, test infrastructure, branches, commits, AI co-authorship) is in
+  [development-workflow.md](development-workflow.md).
 
 ### 10.2 Test levels
 
@@ -602,10 +614,11 @@ data in the token.
 | Frontend component | Vitest + React Testing Library | Form validation, Book/Cancel button states, admin-only UI | None, API mocked |
 | End-to-end | Playwright | A few critical journeys through the real UI and API | Real test database |
 
-Proposed end-to-end journeys (a small number, since they are slow): register and log in; browse,
-search and book; view and cancel a booking; admin creates an event and adds seats.
+End-to-end journeys (as built, `frontend/e2e/journeys.spec.ts`): register and log in; browse,
+search and book; view and cancel a booking; admin creates an event and adds seats; a regular user
+can't reach the admin screen. Current counts are in the [test report](test-report/README.md).
 
-### 10.3 Test database (Proposed)
+### 10.3 Test database (as built)
 
 - A dedicated database (e.g. `ticketing_test`) set by environment variable, in the same Docker
   Compose PostgreSQL container as the dev database.
@@ -613,10 +626,10 @@ search and book; view and cancel a booking; admin creates an event and adds seat
 - Tables truncated between tests so each test starts clean.
 - Integration tests run serially against the database to avoid tests interfering with each other.
 
-### 10.4 Business rule → test traceability (Draft)
+### 10.4 Business rule → test traceability
 
-This maps each rule in the brief to where it will be tested. **The concrete scenarios and edge
-cases are for aditya to define.** The questions in section 12 will add to this list.
+This maps each rule to where it is tested. The concrete scenarios, with their ids, are in
+[`docs/specs/`](specs/).
 
 | Rule | Unit (service) | API (Supertest) | E2E |
 |---|---|---|---|
@@ -642,6 +655,9 @@ cases are for aditya to define.** The questions in section 12 will add to this l
 | Admin-only endpoints reject non-admins | | ✓ | |
 | Protected endpoints reject missing/invalid tokens | | ✓ | |
 | Book disabled when sold out or started | | | ✓ (and component test) |
+| Passwords limited to 72 UTF-8 bytes at register and login (D39) | | ✓ | (component test) |
+| Search treats `%`, `_` and `\` literally (D39) | | ✓ | |
+| Concurrent registrations of one email create one user (409 for the rest) | | ✓ | |
 
 ### 10.5 Testability of time
 
@@ -655,51 +671,54 @@ waiting for a lock.
 
 ---
 
-## 11. Cross-cutting concerns (Proposed)
+## 11. Cross-cutting concerns (as built)
 
-- **Errors.** Services throw typed domain errors (`NotFoundError`, `ConflictError`,
-  `BusinessRuleError`, `ForbiddenError`, `ValidationError`). One Express error middleware maps them to
-  the status codes and JSON shape in section 6. A transaction timeout is a separate
-  `TransactionTimeoutError` mapped to 503 (D29), checked after domain errors so the two can never be
-  confused. Unknown errors become 500 with a generic message, and are logged.
-- **Configuration.** Read and validated once at startup. The app refuses to start without
-  `DATABASE_URL` and `JWT_SECRET`.
+- **Errors.** Services throw typed errors that extend `AppError` (`ValidationError` 400,
+  `UnauthorizedError` 401, `ForbiddenError` 403, `NotFoundError` 404, `ConflictError` 409,
+  `BusinessRuleError` 422). One Express error middleware maps them to the status codes and JSON shape
+  in section 6. A transaction timeout or lock wait is a separate `ServiceBusyError` (not an
+  `AppError`) mapped to 503 `SERVICE_BUSY` (D29, D29a), so the two can never be confused. Invalid
+  JSON is 400 `INVALID_JSON`, an oversized body 413 `PAYLOAD_TOO_LARGE`. Unknown errors become 500
+  with a generic message, and are logged.
+- **Configuration.** Read and validated once at startup with Zod. The app refuses to start without
+  `DATABASE_URL` and a `JWT_SECRET` of at least 32 characters, and the test suite refuses a database
+  whose name doesn't end in `_test`. `npm ci` itself needs no `.env` (Prisma generate doesn't
+  connect), but every command that talks to the database does.
 - **Secrets.** `.env` files are git-ignored. A committed `.env.example` documents the variables.
 - **Logging.** `console` for now. A logging library is not proposed.
 
 ---
 
-## 12. Open questions
+## 12. Open questions (all resolved)
 
-These are things the brief does not decide. Implementation will not assume an answer. **API-level
-questions are settled at the start of the slice they affect (D35)**, as part of that slice's
-scenarios in `docs/specs/`. Questions
-already answered are marked **Decided** with a link to the decision log, so the history stays visible.
+These are the things the brief did not decide. Each was answered before the code that depends on it
+was written: early ones by aditya (D1 to D37), the API-level rest with recommended defaults in
+deadline mode (D38). Each slice's scenarios in `docs/specs/` record the answer used. The questions
+are kept, with their answers, so the history stays visible.
 
 ### Modules
 
-- **Q-M1.** Keep `users` separate from `auth` (current plan) or fold it in (section 5.1).
+- **Q-M1. As built:** `users` stays separate from `auth` (section 5.1).
 - **Q-M2. Decided (D6):** add-seats lives in `events`.
 - **Q-M3. Decided (D11):** FK `ON DELETE RESTRICT` only, with the database error mapped to 409.
 
 ### Events
 
-- **Q-E1.** What does "upcoming" mean for `GET /api/events`: `startsAt > now`? Include sold-out events
-  (the UI needs them, to show a disabled Book button)?
-- **Q-E2.** **Decided (D8):** search supports all five filters in the brief (name, venue, category,
-  date range, price range). **Still open, the matching rules:** Name and venue: partial,
-  case-insensitive match? Category: exact match? Date and price ranges: inclusive bounds, and can one
-  side be left open (e.g. only a minimum price)? Are filters combined with AND? Does search include
-  past events? How are invalid filters handled (e.g. min price above max price, unknown category)?
-- **Q-E3.** Sorting and pagination for list and search. Not in the brief. Sort by date ascending? No
-  pagination?
-- **Q-E4.** Event code: who chooses it (admin types it, or generated)? Any format? Case: **Decided
-  (D22)**, trimmed and uppercased.
+- **Q-E1. Decided (D38):** upcoming means `startsAt > now`, soonest first, sold-out events included.
+- **Q-E2. Decided (D8, D38):** search supports all five filters. Name and venue: partial,
+  case-insensitive, with `%`, `_` and `\` matched literally (D39). Category: exact. Date and price
+  ranges: inclusive, either end optional. Filters combine with AND. Upcoming events only. `from > to`,
+  `minPrice > maxPrice`, an unknown category or an unknown parameter: 400.
+- **Q-E3. Decided (D38):** soonest first, no pagination (§13).
+- **Q-E4. Decided (D38):** the admin types the code: 2 to 32 letters, digits or hyphens, trimmed and
+  uppercased (D22).
 - **Q-E5. Decided (D16):** `PUT` never changes `seatsAvailable`. Only booking, cancellation and
   add-seats do.
-- **Q-E6.** Can an event be created, or moved by update, to a date in the past?
-- **Q-E7.** Is `PUT` a full replacement (all fields required) or partial update?
-- **Q-E8.** Add seats: must be a whole number ≥ 1? Any upper limit? Allowed on past events?
+- **Q-E6. Decided (D38):** no, 422.
+- **Q-E7. Decided (D38):** full replacement of the editable fields; an unknown field (including
+  `seatsAvailable`) is a 400.
+- **Q-E8. Decided (D38):** a whole number from 1 to 2,147,483,647, the result must stay a safe
+  integer (D28), and not on an event that has started (422).
 
 ### Bookings
 
@@ -707,24 +726,23 @@ already answered are marked **Decided** with a link to the decision log, so the 
   conditional updates and CHECK constraint as a safety net (section 8.3).
 - **Q-B2. Decided (D27):** at exactly `startsAt` the event has started; no booking or cancellation.
 - **Q-B3. Decided (D20):** yes, a user may book the same event more than once.
-- **Q-B4.** Can admins book tickets like regular users?
+- **Q-B4. Decided (D38):** yes, admins can book.
 - **Q-B5. Decided (D3):** deleting an event that has bookings is blocked. No cascade.
   - **Q-B5a. Decided (D11):** yes, cancelled bookings block deletion too.
-  - **Q-B5b (Open):** with deletion blocked, an admin has no way to retire an event that has sold
-    tickets. Is that acceptable for this assessment, or is some other action wanted later (out of
-    scope for now)?
-- **Q-B6.** Does `GET /api/bookings/me` include cancelled bookings? Should each booking include the
-  event's details (name, date, venue) so the page can render it in one request? Sort order?
-- **Q-B7.** Is there an upper limit on tickets per booking (other than seats available)? The brief
-  names none, so none is planned unless you add one.
+  - **Q-B5b. Accepted as a limitation:** with deletion blocked, an admin can't retire an event that
+    has sold tickets. Listed in §13.
+- **Q-B6. Decided (D38):** yes, cancelled bookings are included, each with an event summary (id, code,
+  name, venue, start), newest first.
+- **Q-B7. Decided (D38):** no limit other than seats available (and the 2,147,483,647 input range).
 
 ### Users and auth
 
 - **Q-U1. Decided (D4)** and **Q-U2. Decided (D5)**, see section 9.3.
-- **Q-U2a.** Exact token expiry. Deferred to auth work.
-- **Q-U4.** Token storage on the frontend. Deferred to auth work.
-- **Q-U5** to **Q-U7**: see section 9.3.
-- **Q-U8.** Reject or ignore a `role` field sent to register (section 9.1).
+- **Q-U2a. Decided (D38):** 1 hour.
+- **Q-U3. Decided (D38):** register returns 201 without a token.
+- **Q-U4. Decided (D38):** `localStorage`.
+- **Q-U5** to **Q-U7**: decided, see section 9.3.
+- **Q-U8. Decided (D38):** rejected with 400.
 
 ### Data
 
@@ -736,24 +754,56 @@ already answered are marked **Decided** with a link to the decision log, so the 
 - **Q-D4. Decided (D19):** keep `cancelledAt`.
 - **Q-D5. Decided (D26):** registration collects a name.
 - **Q-D6. Decided (D13):** decimal strings.
-- **Q-D7.** Does the seed script also create sample events for reviewers?
+- **Q-D7. Decided (D38):** yes, when `SEED_SAMPLE_EVENTS=true` (set in `.env.example`).
 
 ### Repository and process
 
-- **Q-R1.** Two separate packages or npm workspaces (section 3.1).
-- **Q-R2.** Automated module-boundary lint rule (section 4.4). ESLint is adopted (D31), so this can use the built-in `no-restricted-imports` rule. Proposed in the slice 0 plan.
-- **Q-R3.** Stack gaps: S1, S2, S3 and S5 **Decided (D7)**, S4 **Decided (D31)**. S6 (env config)
-  is in the slice 0 plan; S7 (CORS) waits for the frontend slice.
+- **Q-R1. Decided (slice 0 plan):** npm workspaces (section 3.1).
+- **Q-R2. Not added:** module boundaries are kept by convention and review (section 4.4, §13).
+- **Q-R3. Decided:** S1, S2, S3 and S5 (D7), S4 (D31), S6 (slice 0 plan: `process.loadEnvFile`),
+  S7 (not needed: Vite proxy).
 - **Q-R4. Decided (D34):** the assessment PDF is not committed.
-- **Q-R5.** Deployment (optional brownie points). Not designed here. It would affect S7 (CORS) and
-  where the SPA is served from.
+- **Q-R5. Not done:** deployment was optional and is left out (§13).
 
-### Assessment deliverables to plan for
+### Assessment deliverables
 
-Not design decisions, but they shape how work is done from the first commit:
+- Every AI-assisted commit has a `Co-Authored-By:` trailer.
+- `prompts/` holds the complete, **unedited** AI chat history, added by aditya.
+- The README has setup steps for both apps, screenshots and the "My AI Usage" section.
+- The test report is in [`docs/test-report/`](test-report/README.md).
 
-- Every AI-assisted commit needs a `Co-authored-by:` trailer.
-- `prompts/` must hold the complete, **unedited** AI chat history, including the sessions used to
-  write this document.
-- README needs setup steps for both apps, screenshots, and the "My AI Usage" section.
-- A test report must be produced (see S4).
+---
+
+## 13. Known limitations and future improvements
+
+Deliberately left out of this version (D39). None affects the rules in the brief.
+
+**Security hardening for production**
+
+- No rate limiting on login and registration, and no security headers middleware (such as `helmet`).
+- The JWT lives in `localStorage`, so an XSS bug could read it; an `httpOnly` cookie would avoid
+  that but brings in CSRF protection (Q-U4). Tokens can't be revoked before they expire (1 hour).
+- Registration answers 409 for an email that exists, so it reveals which emails are registered. Login
+  doesn't, but its timing differs slightly for an unknown email.
+- `.env.example` holds a placeholder `JWT_SECRET` and admin password for local use. A real deployment
+  must set its own.
+- `npm audit` reports advisories in `effect`, a dependency of the Prisma **CLI** (development only,
+  not in the running app). Prisma is not downgraded to silence it.
+
+**Deployment**
+
+- Not deployed. A deployment would serve the built SPA and the API from one origin (or add CORS),
+  run `prisma migrate deploy`, and use a managed PostgreSQL.
+
+**Features**
+
+- The admin screen lists upcoming events only; past events can't be seen or edited there.
+- An event with bookings can't be deleted or retired (Q-B5b). A "cancel event" status would be the
+  next step.
+- No pagination on event lists or My Bookings.
+- No `Retry-After` header on 503 `SERVICE_BUSY` (it was proposed in the database design).
+
+**Engineering**
+
+- Module boundaries are not enforced by a lint rule (Q-R2).
+- Logging is `console` only.

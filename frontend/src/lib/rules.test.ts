@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Booking, EventItem } from '../api/types';
-import { bookAvailability, canCancel, ticketCountProblem } from './rules';
+import { bookAvailability, canCancel, passwordProblem, ticketCountProblem } from './rules';
 
 const now = new Date('2030-01-01T10:00:00.000Z');
 const event: EventItem = {
@@ -72,5 +72,15 @@ describe('ticketCountProblem', () => {
   it('F6: accepts a whole number within the seats left', () => {
     expect(ticketCountProblem('5', 5)).toBeNull();
     expect(ticketCountProblem(' 1 ', 5)).toBeNull();
+  });
+});
+
+describe('passwordProblem', () => {
+  it('F22: uses the server rules: at least 8 characters, at most 72 UTF-8 bytes', () => {
+    expect(passwordProblem('1234567')).toBe('Password must be at least 8 characters.');
+    expect(passwordProblem('x'.repeat(72))).toBeNull();
+    expect(passwordProblem('é'.repeat(36))).toBeNull(); // 36 characters, exactly 72 bytes
+    expect(passwordProblem('é'.repeat(36) + 'X')).toMatch(/too long/); // 37 characters, 73 bytes
+    expect(passwordProblem('x'.repeat(73))).toMatch(/too long/);
   });
 });

@@ -42,12 +42,13 @@ get the pinned Node version. `npm install` refuses to run on any other Node or n
 # 1. Use the pinned Node version
 nvm use
 
-# 2. Install dependencies exactly as locked
-npm ci
-
-# 3. Create local environment files from the committed templates
+# 2. Create local environment files from the committed templates
+#    (Windows PowerShell: Copy-Item works the same way, with backslashes)
 cp backend/.env.example backend/.env
 cp backend/.env.test.example backend/.env.test
+
+# 3. Install dependencies exactly as locked (also generates the Prisma client)
+npm ci
 
 # 4. Start PostgreSQL (development and test databases)
 docker compose up -d
@@ -82,21 +83,25 @@ docker compose stop      # stop it, keeping the data
 docker compose down -v   # remove it and its data; the next "up" recreates both databases
 ```
 
+`npm ci` works before the `.env` files exist, but every command that uses the database needs
+`DATABASE_URL`. If Prisma says **"Connection url is empty"**, step 2 was skipped: create
+`backend/.env` (and `backend/.env.test` for the tests) from the templates.
+
 ## Scripts
 
 Run from the repository root:
 
-| Command                        | What it does                                                       |
-| ------------------------------ | ------------------------------------------------------------------ |
-| `npm test`                     | Backend unit and integration tests, then frontend tests            |
-| `npm run test:coverage`        | The same, with coverage reports                                    |
-| `npm run e2e`                  | Playwright journeys (prepares the test database first)             |
-| `npm run typecheck`            | TypeScript strict type check of both packages                      |
-| `npm run lint`                 | ESLint with type-aware TypeScript rules                            |
-| `npm run format:check`         | Prettier check (`npm run format` to fix)                           |
-| `npm run test:unit -w backend` | Backend unit tests only (no database needed)                       |
-| `npm run build -w backend`     | Compile the API to `backend/dist` (`npm start -w backend` runs it) |
-| `npm run build -w frontend`    | Production build of the frontend to `frontend/dist`                |
+| Command                        | What it does                                                                                                                               |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `npm test`                     | Backend unit and integration tests, then frontend tests                                                                                    |
+| `npm run test:coverage`        | The same, with coverage reports                                                                                                            |
+| `npm run e2e`                  | Playwright journeys (prepares the test database first). The first time, install the browser: `npx -w frontend playwright install chromium` |
+| `npm run typecheck`            | TypeScript strict type check of both packages                                                                                              |
+| `npm run lint`                 | ESLint with type-aware TypeScript rules                                                                                                    |
+| `npm run format:check`         | Prettier check (`npm run format` to fix)                                                                                                   |
+| `npm run test:unit -w backend` | Backend unit tests only (no database needed)                                                                                               |
+| `npm run build -w backend`     | Compile the API to `backend/dist` (`npm start -w backend` runs it)                                                                         |
+| `npm run build -w frontend`    | Production build of the frontend to `frontend/dist`                                                                                        |
 
 ### Environment variables (`backend/.env`)
 
@@ -113,13 +118,13 @@ Run from the repository root:
 ## Testing
 
 Tests are written before the code they test: each behaviour has a `test:` commit that fails for
-the right reason, then a `feat:` commit that makes it pass. The scenarios for each slice are in
+the right reason, then a `feat:` (or `fix:`) commit that makes it pass. The scenarios for each slice are in
 [`docs/specs/`](docs/specs/).
 
 | Suite                                        | Tests | Coverage (statements) |
 | -------------------------------------------- | ----- | --------------------- |
-| Backend unit + integration (real PostgreSQL) | 157   | 94.4%                 |
-| Frontend (React Testing Library)             | 29    | 85.5%                 |
+| Backend unit + integration (real PostgreSQL) | 166   | 95.7%                 |
+| Frontend (React Testing Library)             | 31    | 83.6%                 |
 | End-to-end (Playwright)                      | 5     |                       |
 
 The full [test report](docs/test-report/README.md) lists what each integration test proves,
@@ -135,6 +140,18 @@ event lock, a stuck lock gives 503 in about 4 s).
 | ![New event](docs/screenshots/admin-new-event.png) Admin: new event | ![Login](docs/screenshots/login.png) Log in                             |
 
 <img src="docs/screenshots/mobile.png" alt="Mobile layout" width="300">
+
+## Known limitations
+
+Left out on purpose; the full list is in [architecture §13](docs/architecture.md#13-known-limitations-and-future-improvements).
+
+- **Not production-hardened:** no rate limiting or security headers, the JWT is kept in
+  `localStorage` and can't be revoked before it expires (1 hour), and registration reveals whether
+  an email is already registered. `.env.example` values are for local use only.
+- **Not deployed.**
+- **Admin features:** past events aren't listed on the admin screen, and an event with bookings
+  can't be deleted or retired.
+- No pagination. `npm audit` reports advisories in a development-only dependency of the Prisma CLI.
 
 ## My AI Usage
 

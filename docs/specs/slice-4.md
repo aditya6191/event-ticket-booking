@@ -43,6 +43,7 @@
 | E11 | Invalid body: price `-1` or `1.234`, unknown category, seats `1.5` or `-1`, start with no offset, extra field | 400 with details |
 | E12 | List | Only future events, soonest first, sold-out included |
 | E13 | Search by each filter and by a combination | Only matching upcoming events; bounds inclusive |
+| E13b | Search `name`/`venue` containing `%`, `_` or `\\` | Matched as ordinary characters, not SQL wildcards (`%` alone does not match every event) |
 | E14 | Search with `minPrice > maxPrice`, `from > to`, or `category=opera` | 400 |
 | E15 | PUT with `seatsAvailable` (IT-18) | 400, seats unchanged |
 | E16 | PUT to another event's code (IT-16) | 409 |

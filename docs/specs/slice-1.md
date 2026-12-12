@@ -11,7 +11,7 @@
 |---|---|---|
 | S1-Q1 | Health route | `GET /api/health` → `200 { "status": "ok" }`. Liveness only, no database check. |
 | S1-Q2 | Error body | Always `{ "error": { "code", "message", "details" } }`; `details` is always an array (empty when there is nothing per-field). |
-| S1-Q3 | Error codes in this slice | `NOT_FOUND` (unknown route, 404), `INVALID_JSON` (malformed body, 400), `INTERNAL_ERROR` (anything unexpected, 500, generic message, never a stack trace). |
+| S1-Q3 | Error codes in this slice | `NOT_FOUND` (unknown route, 404), `INVALID_JSON` (malformed body, 400), `PAYLOAD_TOO_LARGE` (body over 100 kB, 413, added in the final review), `INTERNAL_ERROR` (anything unexpected, 500, generic message, never a stack trace). |
 | S1-Q4 | Required environment | `NODE_ENV` (`development`, `test`, `production`), `PORT` (1..65535), `DATABASE_URL`. No silent defaults. Later slices add their own variables. |
 | S1-Q5 | Test database guard | When `NODE_ENV=test`, the database name in `DATABASE_URL` must end in `_test`, otherwise configuration fails (development workflow §3.3). |
 | S1-Q6 | Clock | `type Clock = () => Date`. Tests use a controllable clock with `set` and `advance`. |
@@ -45,4 +45,5 @@
 | H1 | `GET /api/health` | 200, JSON `{ "status": "ok" }` | Smoke test that the app factory builds a working app |
 | H2 | `GET /api/does-not-exist` | 404, `NOT_FOUND`, `details: []` | Every failure uses the one error shape (architecture §6.2) |
 | H3 | `POST` with `Content-Type: application/json` and body `{bad` | 400, `INVALID_JSON` | A client mistake isn't a server error |
+| H3b | JSON body over Express's default 100 kB limit | 413, `PAYLOAD_TOO_LARGE` | Added in the final review: it was a 500 |
 | H4 | A route that throws an unexpected error | 500, `INTERNAL_ERROR`, generic message, no stack trace in the body | Internals never leak to clients |

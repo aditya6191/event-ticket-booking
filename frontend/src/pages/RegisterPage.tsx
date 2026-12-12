@@ -3,6 +3,7 @@ import { Link, Navigate, useNavigate } from 'react-router';
 import { useAuth } from '../auth/AuthContext';
 import { Alert, Button, TextField } from '../components/ui';
 import { toFormError, type FormError } from '../lib/errors';
+import { passwordProblem } from '../lib/rules';
 import { AuthCard } from './LoginPage';
 
 export function RegisterPage() {
@@ -18,6 +19,12 @@ export function RegisterPage() {
 
   async function submit(e: FormEvent) {
     e.preventDefault();
+    // The server checks again; this saves a round trip.
+    const problem = passwordProblem(form.password);
+    if (problem) {
+      setError({ message: problem, fields: { password: problem } });
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -58,7 +65,9 @@ export function RegisterPage() {
           error={error?.fields.password}
           required
         />
-        <p className="text-xs text-slate-500">At least 8 characters.</p>
+        <p className="text-xs text-slate-500">
+          At least 8 characters and at most 72 bytes (accented letters and emoji use 2 to 4).
+        </p>
         {error && Object.keys(error.fields).length === 0 && <Alert>{error.message}</Alert>}
         <Button type="submit" disabled={busy} className="w-full">
           {busy ? 'Creating account…' : 'Create account'}

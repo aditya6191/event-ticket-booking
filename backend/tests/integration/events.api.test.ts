@@ -178,6 +178,23 @@ describe('GET /api/events/search', () => {
     expect(await search(query)).toEqual({ status: 200, codes: expected });
   });
 
+  it('E13b: treats %, _ and \\ in name and venue as ordinary characters', async () => {
+    await buildEvent({
+      code: 'PERCENT',
+      name: '100% Live',
+      venue: 'Hall_7 \\ East',
+      startsAt: new Date('2030-05-01T00:00:00Z'),
+    });
+
+    // Without escaping, % and _ are SQL LIKE wildcards and would match every event.
+    expect(await search({ name: '%' })).toEqual({ status: 200, codes: ['PERCENT'] });
+    expect(await search({ name: '100%' })).toEqual({ status: 200, codes: ['PERCENT'] });
+    expect(await search({ venue: '_' })).toEqual({ status: 200, codes: ['PERCENT'] });
+    expect(await search({ venue: 'l_7' })).toEqual({ status: 200, codes: ['PERCENT'] });
+    expect(await search({ venue: '\\' })).toEqual({ status: 200, codes: ['PERCENT'] });
+    expect(await search({ name: 'R_ck' })).toEqual({ status: 200, codes: [] });
+  });
+
   it.each([
     { minPrice: '100', maxPrice: '50' },
     { from: '2030-05-01T00:00:00Z', to: '2030-02-01T00:00:00Z' },
