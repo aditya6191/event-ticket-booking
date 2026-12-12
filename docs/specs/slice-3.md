@@ -39,6 +39,8 @@
 | A6b | Register with a password of exactly 72 UTF-8 bytes (36 × "é"), then log in with it | 201, then 200 |
 | A7 | Register `ALICE@example.com` after `alice@example.com` (IT-15) | 409 `EMAIL_TAKEN` |
 | A4b | Log in with a registered 72-byte password plus extra characters (bcrypt alone would accept it) | 401 `INVALID_CREDENTIALS` |
+| A7b | Five concurrent registrations of the same email | One 201, four 409 `EMAIL_TAKEN`, one row |
+| A7c | Repository `create` with an email that already exists (the path a lost race takes, P2002) | `ConflictError EMAIL_TAKEN` |
 | A8 | Log in, then call a protected route with the token | 200 |
 | A9 | Protected route with no token, a malformed token, or an expired token | 401 `UNAUTHORIZED` |
 | A10 | Admin-only route with a user token / admin token | 403 `FORBIDDEN` / 200 |

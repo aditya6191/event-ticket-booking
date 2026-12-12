@@ -6,6 +6,8 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../src/app.js';
 import { loadConfig } from '../../src/config/config.js';
 import { JwtTokenService } from '../../src/modules/auth/index.js';
+import { PrismaUsersRepository } from '../../src/modules/users/index.js';
+import { ConflictError } from '../../src/shared/errors/app-errors.js';
 import { requireAuth, requireRole } from '../../src/shared/http/auth-middleware.js';
 import { disconnectTestPrisma, resetDatabase, testPrisma } from '../helpers/db.js';
 import { buildTestApp } from '../helpers/test-app.js';
@@ -74,6 +76,34 @@ describe('POST /api/auth/register', () => {
 
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe('EMAIL_TAKEN');
+  });
+
+  it('A7b: concurrent registrations of one email create one user; the rest get 409', async () => {
+    const app = buildTestApp();
+
+    const responses = await Promise.all(
+      Array.from({ length: 5 }, () => request(app).post('/api/auth/register').send(alice)),
+    );
+
+    const statuses = responses.map((r) => r.status).sort();
+    expect(statuses).toEqual([201, 409, 409, 409, 409]);
+    for (const r of responses.filter((r) => r.status === 409)) {
+      expect(r.body.error.code).toBe('EMAIL_TAKEN');
+    }
+    expect(await testPrisma().user.count()).toBe(1);
+  });
+
+  it('A7c: when the service check is raced past, the unique index gives EMAIL_TAKEN', async () => {
+    // Calls the repository directly, so the service's findByEmail check can't catch the
+    // duplicate first: this is the path a lost race takes.
+    const users = new PrismaUsersRepository(testPrisma());
+    const user = { email: alice.email, name: 'Alice', passwordHash: 'hash', role: 'user' as const };
+    await users.create(user);
+
+    await expect(users.create(user)).rejects.toMatchObject({
+      constructor: ConflictError,
+      code: 'EMAIL_TAKEN',
+    });
   });
 });
 
