@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | **Approved** by aditya (2026-12-12), with decisions up to D29 applied. One proposed amendment from testing, D29a (§7.7), awaits approval. Implementation follows this document. Changes from here on need aditya's approval and a decision-log entry. |
+| **Status** | **Approved** by aditya (2026-12-12), with decisions up to D29 applied. D29a (4 second lock timeout, §7.7) approved the same day. Implementation follows this document. Changes from here on need aditya's approval and a decision-log entry. |
 | **Owner** | aditya |
 | **Database** | PostgreSQL, accessed through Prisma, schema managed with Prisma Migrate |
 | **Related** | [Architecture](architecture.md) (decision log D1 to D37), [ADR 0001](adr/0001-modular-monolith.md) |
@@ -532,7 +532,7 @@ bookings are unchanged. The API returns **503 Service Unavailable** with error c
 and a `Retry-After: 1` header (proposed), so clients know to try again. Failing to get a connection
 within `maxWait` (Prisma's default of 2 seconds) is treated the same way.
 
-**Design issue found (2026-12-12), proposed fix awaiting approval (D29a).** Testing Prisma 7.10.1
+**Design issue found and fixed (2026-12-12, D29a approved).** Testing Prisma 7.10.1
 showed that the transaction `timeout` **does not interrupt a query that is waiting for a lock**. With
 a 500 ms timeout and another transaction holding the event lock for 4 seconds, the waiting request
 only failed after about 3.9 seconds, when the lock was released and Prisma then refused to commit
@@ -540,7 +540,7 @@ only failed after about 3.9 seconds, when the lock was released and Prisma then 
 committed), but the request was held for as long as the lock holder took, not 5 seconds. A stuck
 lock holder would hold requests indefinitely.
 
-**Proposed fix:** the transaction helper starts every transaction with
+**Fix:** the transaction helper starts every transaction with
 `SET LOCAL lock_timeout = '4s'`, a fixed SQL string with no user input. PostgreSQL then cancels a lock
 wait after 4 seconds with SQLSTATE `55P03` (`lock_not_available`), which Prisma reports as `P2010`.
 The helper maps that to the same `TransactionTimeoutError` and 503. Verified: with
@@ -548,13 +548,17 @@ The helper maps that to the same `TransactionTimeoutError` and 503. Verified: wi
 below the 5 second transaction timeout, so the lock wait is what fails first. `SET LOCAL` only lasts
 for that transaction, so it never leaks to other requests sharing the connection.
 
+**Guarantees (aditya, 2026-12-12):** whichever limit fires, the transaction is rolled back, no
+partial change survives (seats and bookings are exactly as before), and the client gets 503
+`SERVICE_BUSY`. These are tested in slice 5 (IT-19).
+
 **Timeouts are kept separate from business-rule failures:**
 
 | Failure | Raised by | Type in the code | HTTP |
 |---|---|---|---|
 | Event started, not enough seats, already cancelled, total too large, seat limit | The service, after validating under the lock | `DomainError` subclasses | 4xx (404, 403, 409/422) |
 | Transaction timed out or couldn't start | Prisma (`P2028`, transaction API error) | Translated by the shared transaction helper into `TransactionTimeoutError` | 503 |
-| Waited too long for a lock (D29a, proposed) | PostgreSQL (`55P03`, reported by Prisma as `P2010`) | Also `TransactionTimeoutError` | 503 |
+| Waited too long for a lock (D29a) | PostgreSQL (`55P03`, reported by Prisma as `P2010`) | Also `TransactionTimeoutError` | 503 |
 | Anything else | | Unknown | 500, logged |
 
 The error middleware checks `DomainError` first, then `TransactionTimeoutError`, then falls back to
@@ -611,7 +615,7 @@ mapping is precise and doesn't rely on parsing messages:
 | Unique violation | `P2002` | `users_email_key` | 409, email already registered |
 | Foreign key violation on delete | `P2003` | `bookings_event_id_fkey` | 409, event has bookings (D11) |
 | Transaction timed out or couldn't start | `P2028` | | 503 `SERVICE_BUSY` (D29) |
-| Lock wait cancelled by `lock_timeout` | `P2010` | `55P03` | 503 `SERVICE_BUSY` (D29a, proposed) |
+| Lock wait cancelled by `lock_timeout` | `P2010` | `55P03` | 503 `SERVICE_BUSY` (D29a) |
 | CHECK violation or overflow | raw database error | `*_non_negative`, `*_positive`, `*_matches`, `22003` | 500 and logged. Validation should have prevented it, so this means a bug. |
 
 `P2028` and `P2010`/`55P03` were observed with Prisma 7.10.1 (7.8b). `P2002` and `P2003` are taken
@@ -728,5 +732,3 @@ Small defaults that will be pinned by tests when implemented, not decisions:
   `FOR UPDATE` is the familiar one.
 - **Prisma error codes and raw-query result types:** mostly verified (7.8b), confirmed by repository
   integration tests.
-
-**One proposal awaits approval:** D29a, the 4 second `lock_timeout` (§7.7).
