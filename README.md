@@ -119,8 +119,8 @@ the right reason, then a `feat:` (or `fix:`) commit that makes it pass. The scen
 
 | Suite                                        | Tests | Coverage (statements) |
 | -------------------------------------------- | ----- | --------------------- |
-| Backend unit + integration (real PostgreSQL) | 158   | 94.4%                 |
-| Frontend (React Testing Library)             | 29    | 85.5%                 |
+| Backend unit + integration (real PostgreSQL) | 166   | 95.7%                 |
+| Frontend (React Testing Library)             | 31    | 83.6%                 |
 | End-to-end (Playwright)                      | 5     |                       |
 
 The full [test report](docs/test-report/README.md) lists what each integration test proves,
