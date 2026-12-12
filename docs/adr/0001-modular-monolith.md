@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted (modular monolith chosen by aditya, 2026-12-12). Related open questions are tracked in the architecture doc. |
+| **Status** | Accepted (modular monolith chosen by aditya, 2026-12-12). Implemented as described; the related questions are answered in the architecture doc (§12). |
 | **Date** | 2026-12-12 |
 | **Decider** | aditya |
 | **Related** | [Architecture](../architecture.md), [Database design](../database-design.md) |
@@ -124,8 +124,8 @@ src/controllers/  src/services/  src/repositories/  src/routes/
 ### Negative and risks
 
 - **Boundaries are enforced by convention**, not by the runtime. A developer can still import another
-  module's internals. Mitigation: code review, `index.ts` as the only entry point, and optionally a
-  lint rule (open question Q-R2).
+  module's internals. Mitigation: code review and `index.ts` as the only entry point. A lint rule
+  (Q-R2) was not added; it is listed as a future improvement.
 - **Cross-module checks need care to avoid cycles.** Blocking deletion of an event with bookings
   means `events` must learn about bookings without depending on the `bookings` module. Decision D11
   solves this with the shared schema: the foreign key's `ON DELETE RESTRICT` enforces the rule and

@@ -114,7 +114,7 @@ Run from the repository root:
 ## Testing
 
 Tests are written before the code they test: each behaviour has a `test:` commit that fails for
-the right reason, then a `feat:` commit that makes it pass. The scenarios for each slice are in
+the right reason, then a `feat:` (or `fix:`) commit that makes it pass. The scenarios for each slice are in
 [`docs/specs/`](docs/specs/).
 
 | Suite                                        | Tests | Coverage (statements) |
@@ -136,6 +136,18 @@ event lock, a stuck lock gives 503 in about 4 s).
 | ![New event](docs/screenshots/admin-new-event.png) Admin: new event | ![Login](docs/screenshots/login.png) Log in                             |
 
 <img src="docs/screenshots/mobile.png" alt="Mobile layout" width="300">
+
+## Known limitations
+
+Left out on purpose; the full list is in [architecture §13](docs/architecture.md#13-known-limitations-and-future-improvements).
+
+- **Not production-hardened:** no rate limiting or security headers, the JWT is kept in
+  `localStorage` and can't be revoked before it expires (1 hour), and registration reveals whether
+  an email is already registered. `.env.example` values are for local use only.
+- **Not deployed.**
+- **Admin features:** past events aren't listed on the admin screen, and an event with bookings
+  can't be deleted or retired.
+- No pagination. `npm audit` reports advisories in a development-only dependency of the Prisma CLI.
 
 ## My AI Usage
 

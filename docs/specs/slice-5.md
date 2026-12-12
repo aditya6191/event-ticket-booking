@@ -43,8 +43,8 @@
 | IT-3 | Cancel waits for the event lock while the event starts | 422 `EVENT_STARTED`; booking still confirmed; seats unchanged |
 | IT-4 | Booking waits for the event lock while the event starts | 422 `EVENT_STARTED`; no booking; seats unchanged |
 | IT-6 | Book or cancel at exactly `startsAt` | 422 |
-| IT-9 | Total over `DECIMAL(12,2)` | 422; seats unchanged; no booking |
 | IT-8 | Delete an event while a booking for it waits for the event lock, in both orders | Booking first: 201, then delete 409 `EVENT_HAS_BOOKINGS`. Delete first: 204, then booking 404. Never a booking without its event |
+| IT-9 | Total over `DECIMAL(12,2)` | 422; seats unchanged; no booking |
 | IT-11 | Cancel someone else's booking | 403; nothing changes |
 | IT-14 | Book and cancel | `updated_at` changes on the rows written |
 | IT-19 | Request waits for a lock held longer than 4 s | 503 `SERVICE_BUSY` after about 4 s, before the lock is released; nothing changed |
