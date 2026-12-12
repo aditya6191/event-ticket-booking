@@ -132,8 +132,10 @@ export class PrismaEventsRepository implements EventsRepository {
           { startsAt: { gt: now } },
           search.from ? { startsAt: { gte: search.from } } : {},
           search.to ? { startsAt: { lte: search.to } } : {},
-          search.name ? { name: { contains: search.name, mode: 'insensitive' } } : {},
-          search.venue ? { venue: { contains: search.venue, mode: 'insensitive' } } : {},
+          search.name ? { name: { contains: escapeLike(search.name), mode: 'insensitive' } } : {},
+          search.venue
+            ? { venue: { contains: escapeLike(search.venue), mode: 'insensitive' } }
+            : {},
           search.category ? { category: search.category } : {},
           search.minPrice ? { ticketPrice: { gte: search.minPrice } } : {},
           search.maxPrice ? { ticketPrice: { lte: search.maxPrice } } : {},
@@ -158,4 +160,13 @@ export class PrismaEventsRepository implements EventsRepository {
       }),
     );
   }
+}
+
+/**
+ * Prisma turns `contains` into ILIKE '%value%' without escaping, so a user's "%" or "_" would act
+ * as a wildcard (a search for "%" matched every event). Backslash is PostgreSQL's default LIKE
+ * escape character, so it is escaped too, all in one pass.
+ */
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, (char) => `\\${char}`);
 }
