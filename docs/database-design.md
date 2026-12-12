@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | **Approved** by aditya (2026-12-12), with decisions up to D29 applied. Implementation follows this document. Changes from here on need aditya's approval and a decision-log entry. |
+| **Status** | **Approved** by aditya (2026-12-12), with decisions up to D29 applied. One proposed amendment from testing, D29a (§7.7), awaits approval. Implementation follows this document. Changes from here on need aditya's approval and a decision-log entry. |
 | **Owner** | aditya |
 | **Database** | PostgreSQL, accessed through Prisma, schema managed with Prisma Migrate |
 | **Related** | [Architecture](architecture.md) (decision log D1 to D37), [ADR 0001](adr/0001-modular-monolith.md) |
@@ -464,7 +464,7 @@ that guarantees every accepted input is exactly what the client sent.
 **`BigInt` in Prisma and JavaScript.**
 
 - Prisma maps `BigInt` columns to JavaScript **`bigint`** values, both in normal queries and in
-  `$queryRaw` results (to be pinned by a repository test).
+  `$queryRaw` results (verified with Prisma 7.10.1, see 7.8b; a repository test will pin it).
 - **`JSON.stringify` throws on `bigint`.** The app does **not** patch `BigInt.prototype.toJSON`
   globally. That hack hides the conversion and silently applies everywhere. Instead, each module's
   response mapper converts explicitly with a small shared `toSafeNumber(value: bigint): number`
@@ -489,11 +489,11 @@ Rules for every raw query:
 - **Run inside the interactive transaction** (`tx`, not the global client), or the lock is released
   immediately.
 - **Use database names** (`events`, `seats_available`), because raw SQL bypasses Prisma's `@map`.
-- **Cast UUID parameters** (`${id}::uuid`). Prisma sends parameters with their JavaScript type, and
-  PostgreSQL won't compare `uuid` with `text` implicitly.
+- **UUID parameters work without a cast** with Prisma 7's `pg` adapter (verified, 7.8b). The SQL
+  examples above show `::uuid` for clarity; either form is fine.
 - **Map results in the repository** into the same domain types the rest of the code uses (`Decimal`
-  for money, `Date` for timestamps). The exact types Prisma returns from raw queries will be pinned
-  by repository integration tests.
+  for money, `Date` for timestamps, `bigint` for seats). Verified: raw queries return `uuid` as
+  `string`, `bigint` as `bigint` and `timestamptz` as `Date` (7.8b).
 
 **`updated_at`.** Prisma's `@updatedAt` is filled in by the Prisma client on its own `update` and
 `updateMany` calls. Raw SQL bypasses it. Because raw SQL here only *reads*, every write still goes
@@ -527,11 +527,26 @@ short statements.
 
 **Transaction timeout (D29).** Every interactive transaction is started with an explicit
 `timeout: 5000` (5 seconds, Prisma's default, written out so it's visible in the code). If the
-transaction hasn't finished by then, for example because it waited too long for an event lock,
-Prisma rolls it back. Nothing is committed, so inventory and bookings are unchanged. The API returns
-**503 Service Unavailable** with error code `SERVICE_BUSY` and a `Retry-After: 1` header (proposed),
-so clients know to try again. Failing to get a connection within `maxWait` (Prisma's default of
-2 seconds) is treated the same way.
+transaction hasn't finished by then, Prisma rolls it back. Nothing is committed, so inventory and
+bookings are unchanged. The API returns **503 Service Unavailable** with error code `SERVICE_BUSY`
+and a `Retry-After: 1` header (proposed), so clients know to try again. Failing to get a connection
+within `maxWait` (Prisma's default of 2 seconds) is treated the same way.
+
+**Design issue found (2026-12-12), proposed fix awaiting approval (D29a).** Testing Prisma 7.10.1
+showed that the transaction `timeout` **does not interrupt a query that is waiting for a lock**. With
+a 500 ms timeout and another transaction holding the event lock for 4 seconds, the waiting request
+only failed after about 3.9 seconds, when the lock was released and Prisma then refused to commit
+(`P2028`, "A commit cannot be executed on an expired transaction"). Data stayed correct (nothing
+committed), but the request was held for as long as the lock holder took, not 5 seconds. A stuck
+lock holder would hold requests indefinitely.
+
+**Proposed fix:** the transaction helper starts every transaction with
+`SET LOCAL lock_timeout = '4s'`, a fixed SQL string with no user input. PostgreSQL then cancels a lock
+wait after 4 seconds with SQLSTATE `55P03` (`lock_not_available`), which Prisma reports as `P2010`.
+The helper maps that to the same `TransactionTimeoutError` and 503. Verified: with
+`lock_timeout = '400ms'`, the waiting request failed after about 430 ms with `55P03`. 4 seconds sits
+below the 5 second transaction timeout, so the lock wait is what fails first. `SET LOCAL` only lasts
+for that transaction, so it never leaks to other requests sharing the connection.
 
 **Timeouts are kept separate from business-rule failures:**
 
@@ -539,6 +554,7 @@ so clients know to try again. Failing to get a connection within `maxWait` (Pris
 |---|---|---|---|
 | Event started, not enough seats, already cancelled, total too large, seat limit | The service, after validating under the lock | `DomainError` subclasses | 4xx (404, 403, 409/422) |
 | Transaction timed out or couldn't start | Prisma (`P2028`, transaction API error) | Translated by the shared transaction helper into `TransactionTimeoutError` | 503 |
+| Waited too long for a lock (D29a, proposed) | PostgreSQL (`55P03`, reported by Prisma as `P2010`) | Also `TransactionTimeoutError` | 503 |
 | Anything else | | Unknown | 500, logged |
 
 The error middleware checks `DomainError` first, then `TransactionTimeoutError`, then falls back to
@@ -567,6 +583,23 @@ but it backs the claims above.
 | Overflow | `integer` past 2,147,483,647 and a total past `DECIMAL(12,2)` both raise SQLSTATE `22003` (seats have since moved to `bigint`, D28) |
 | `ON DELETE RESTRICT` with only a cancelled booking | Delete rejected |
 
+### 7.8b Prisma 7.10.1 behaviour checked on Node 26 (scratch project)
+
+A throwaway project outside the repo, with Prisma 7.10.1, `@prisma/adapter-pg`, Node 26.15.0 and
+the scratch PostgreSQL 16 database:
+
+| Check | Result |
+|---|---|
+| `BigInt` column returned by a normal query and by `$queryRaw` | JavaScript `bigint` in both (a value above `Number.MAX_SAFE_INTEGER` kept exactly) |
+| `JSON.stringify` on a row with a `bigint` | Throws `TypeError`, confirming the explicit conversion is needed |
+| `updateMany` with `decrement` | Changed `updated_at` (`@updatedAt` applies to `updateMany`) |
+| `$queryRaw` result types | `uuid` → `string`, `timestamptz` → `Date` |
+| UUID parameter without `::uuid` | Works |
+| Business error thrown inside `$transaction` | Reaches the caller as the same error class |
+| Transaction exceeding its `timeout` | `P2028` at commit; nothing committed |
+| Transaction `timeout` while waiting on a lock | **Not interrupted:** waited until the lock was released (design issue, D29a) |
+| `SET LOCAL lock_timeout` | Lock wait cancelled on time with `55P03` (`P2010`) |
+
 ### 7.9 Mapping database errors to API errors
 
 The repository layer translates Prisma errors using the **constraint name** or SQLSTATE, so the
@@ -578,10 +611,12 @@ mapping is precise and doesn't rely on parsing messages:
 | Unique violation | `P2002` | `users_email_key` | 409, email already registered |
 | Foreign key violation on delete | `P2003` | `bookings_event_id_fkey` | 409, event has bookings (D11) |
 | Transaction timed out or couldn't start | `P2028` | | 503 `SERVICE_BUSY` (D29) |
+| Lock wait cancelled by `lock_timeout` | `P2010` | `55P03` | 503 `SERVICE_BUSY` (D29a, proposed) |
 | CHECK violation or overflow | raw database error | `*_non_negative`, `*_positive`, `*_matches`, `22003` | 500 and logged. Validation should have prevented it, so this means a bug. |
 
-The Prisma codes and error shapes are taken from Prisma's documentation and **haven't been tested
-yet**. Repository integration tests will pin each one.
+`P2028` and `P2010`/`55P03` were observed with Prisma 7.10.1 (7.8b). `P2002` and `P2003` are taken
+from Prisma's documentation and haven't been tested yet. Repository integration tests will pin all of
+them.
 
 ---
 
@@ -676,7 +711,7 @@ The concrete acceptance criteria for each are aditya's to confirm.
 | IT-16 | Create event `" conf-26 "`, then create or update another event to `CONF-26` | Stored as `CONF-26`; the duplicate is 409 on both create and update |
 | IT-17 | Each CHECK and FK constraint, by writing an invalid row directly | Database rejects it (proves the migration contains it) |
 | IT-18 | `PUT /api/events/:id` with a `seatsAvailable` field | Rejected or ignored per Q-E7; seats unchanged |
-| IT-19 | A request waits past the 5 s transaction timeout because the test holds the event lock | 503 `SERVICE_BUSY`; nothing changed. A business rule failure in the same set-up (event already started) still returns its own 4xx, not 503 |
+| IT-19 | A request waits for the event lock longer than the lock timeout because the test holds the lock | 503 `SERVICE_BUSY` after about 4 s, not when the lock is released; nothing changed. A business rule failure in the same set-up (event already started) still returns its own 4xx, not 503 |
 
 ---
 
@@ -691,5 +726,7 @@ Small defaults that will be pinned by tests when implemented, not decisions:
 - **Name rules (D26):** required, trimmed, non-empty, maximum 100 characters in the Zod schema.
 - **Lock mode:** `FOR UPDATE` rather than the weaker `FOR NO KEY UPDATE`. Both work here;
   `FOR UPDATE` is the familiar one.
-- **Prisma error codes and raw-query result types:** taken from Prisma's documentation, confirmed by
-  repository integration tests.
+- **Prisma error codes and raw-query result types:** mostly verified (7.8b), confirmed by repository
+  integration tests.
+
+**One proposal awaits approval:** D29a, the 4 second `lock_timeout` (§7.7).

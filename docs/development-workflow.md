@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Agreed (2026-12-12): decisions D30 to D37 in the architecture decision log. Set-up starts with [slice 0](plans/slice-0.md) once aditya approves that plan. One small question remains (W-Q9). |
+| **Status** | Agreed (2026-12-12): decisions D30 to D37 in the architecture decision log. The [slice 0 plan](plans/slice-0.md) is approved; set-up starts once the docs PR is merged. |
 | **Owner** | aditya |
 | **Related** | [Architecture](architecture.md) §10 (testing strategy), [Database design](database-design.md) §11 (planned integration tests) |
 
@@ -215,7 +215,6 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
   line(s). Git and GitHub read trailers from the final paragraph, so it must come last.
 - **One sentence in the body says how AI was used**, as in the brief's example.
 - **Commits aditya writes without AI** have no trailer, so the history stays honest both ways.
-- **Several tools, several trailers**, one line each.
 
 ### 7.2 The trailer text (Decided, D32)
 
@@ -224,22 +223,7 @@ The brief's example (`Co-authored-by: AI Tool Name <AI@users.noreply.github.com>
 - **Claude:** `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, followed by a
   `Claude-Session:` link that this environment adds. Git treats the trailer key
   case-insensitively, and GitHub shows co-authors from either spelling.
-- **ChatGPT:** every commit ChatGPT contributed to also gets a ChatGPT trailer, and the body says
-  what it contributed. Claude can't see ChatGPT conversations, so aditya says which work involved
-  ChatGPT. Exact text: W-Q9.
-
-Example of a commit both tools contributed to:
-
-```
-docs(specs): add booking scenarios
-
-Scenarios drafted with Claude from the approved design; ChatGPT
-suggested the boundary cases for exactly-at-start-time bookings.
-
-
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Co-authored-by: ChatGPT <noreply@openai.com>
-```
+- **No ChatGPT trailer** (aditya, 2026-12-12).
 
 ### 7.3 Checking it
 
@@ -269,7 +253,7 @@ carries the trailer.
   That includes the architecture sessions that produced these documents, the project's
   coordinator chat, and every implementation session.
 - **aditya preserves the histories throughout the project (D37)**, not only at the end. That
-  includes ChatGPT conversations. Old sessions can expire or be archived, so exporting after each
+  Old sessions can expire or be archived, so exporting after each
   merged slice means nothing is lost. If a tool can't export, paste a complete copy of the
   conversation into a file in `prompts/` named after the tool, as the brief says.
 - **Privacy:** the repository is **public**. Anything in `prompts/` will be readable by anyone, so
@@ -283,7 +267,7 @@ carries the trailer.
 
 | # | Question | Outcome |
 |---|---|---|
-| W-Q1 | AI trailer text | Keep the Claude trailer; add ChatGPT where it contributed (D32) |
+| W-Q1 | AI trailer text | Keep the Claude trailer; no ChatGPT trailer (D32) |
 | W-Q2 | Fix the first commit's trailer | Done (§7.4) |
 | W-Q3 | Coverage and test report | `@vitest/coverage-v8`, JUnit/HTML, Playwright HTML (D31) |
 | W-Q4 | Lint and formatting | ESLint (typescript-eslint) + Prettier (D31) |
@@ -291,7 +275,7 @@ carries the trailer.
 | W-Q6 | CI | GitHub Actions (D31) |
 | W-Q7 | Where scenarios live | `docs/specs/<slice>.md` (D33) |
 | W-Q8 | Commit the PDF | No (D34) |
-| **W-Q9** | **Exact ChatGPT trailer, and which existing work it contributed to** | **Open.** Proposed: `Co-authored-by: ChatGPT <noreply@openai.com>`. A `users.noreply.github.com` address is avoided because it could match a real GitHub account. If ChatGPT contributed to any docs already on the open PR, those commits can be amended before merge. |
+| W-Q9 | ChatGPT trailer | Not needed (D32) |
 
 The slice 0 decisions (repository layout, environment loading and tool versions) are in the
 [slice 0 plan](plans/slice-0.md).

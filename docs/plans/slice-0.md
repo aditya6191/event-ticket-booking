@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Proposal for aditya's review. Nothing is set up until the docs PR is merged and this plan is approved. |
+| **Status** | **Approved** by aditya (2026-12-12), with versions re-checked (§2.1). Work starts once the docs PR is merged. |
 | **Goal** | A repository where tooling, the local database and CI all work, with **no application code yet**. Slice 1 then starts test-first. |
 | **Related** | [Development workflow](../development-workflow.md), [Architecture](../architecture.md) §3 and §4 |
 
@@ -35,12 +35,64 @@ with the code that justifies it, which is easier to explain in an interview.
 | # | Decision | Options | Recommendation and why |
 |---|---|---|---|
 | **P1** | Repository layout (architecture Q-R1) | (a) **npm workspaces**: a root `package.json` listing `backend` (and later `frontend`), one lockfile (b) two fully separate packages | **(a).** ESLint, Prettier and TypeScript are shared, so they're installed and configured once at the root. CI runs one `npm ci`. Each package still has its own dependencies and scripts. |
-| **P2** | Node.js version | (a) **Node 26** (current Active LTS) (b) Node 24 (Maintenance LTS) | **(a).** It is the current LTS line and satisfies every tool's `engines` range (Vitest 5 needs 22.12+, 24 or 26+; Prisma 7 needs 20.19+, 22.12+ or 24+). Pinned in `.nvmrc`, `engines` and CI. |
-| **P3** | TypeScript version | (a) **TypeScript 6.0.x** (b) TypeScript 7.0 (the new native compiler, the npm `latest`) | **(a).** typescript-eslint 8.75 (the latest) supports TypeScript `>=4.8.4 <6.1.0`, so type-aware linting doesn't work on 7.0 yet. Moving to 7 later is a one-line change once typescript-eslint supports it. |
+| **P2** | Node.js version | (a) **Node 26** (Active LTS) (b) Node 24 (Maintenance LTS) | **(a), confirmed in §2.1.** It is the current LTS line, supported until April 2029, and every dependency supports it. Pinned to an exact version in `.nvmrc`, `engines` and CI. |
+| **P3** | TypeScript version | (a) **TypeScript 6.0.x** (b) TypeScript 7.0 (the new native compiler, the npm `latest`) | **(a).** 6.0.3 is a stable release of the established compiler. typescript-eslint 8.75 (the latest) supports TypeScript `>=4.8.4 <6.1.0`, so type-aware linting doesn't work on 7.0 yet. Moving to 7 later is a one-line change once typescript-eslint supports it. |
 | **P4** | Module system | (a) **ES modules** (`"type": "module"`, TypeScript `module: "NodeNext"`) (b) CommonJS | **(a).** Prisma 7 ships as ES modules only. `NodeNext` makes TypeScript follow Node's real ESM rules, which means relative imports are written with a `.js` extension (`import { createApp } from './app.js'`). This is set now so slice 2 doesn't have to change the module system. Prisma's generated-client settings get checked against it in slice 2. |
 | **P5** | Loading `.env` files (architecture S6) | (a) **Node's built-in `process.loadEnvFile()`** (b) the `dotenv` package | **(a).** Node 20.12+ can load `.env` files itself, so no dependency is needed. Prisma 7 no longer loads `.env` automatically, and its `prisma.config.ts` can call the same built-in. Real environment variables, such as in CI, still take precedence over the file. |
-| **P6** | PostgreSQL version | (a) **PostgreSQL 18** (b) PostgreSQL 19 (released 2026-11-19) | **(a).** 18 has a year of patch releases behind it, and nothing in the design needs 19. The scratch concurrency checks ran on 16, and the locking behaviour used is the same across these versions. The integration tests in slice 2 onwards will prove it on 18. |
+| **P6** | PostgreSQL version | (a) **PostgreSQL 18** (b) PostgreSQL 19 (released 2026-11-19) | **(a).** 18 is the stable choice: it has a year of patch releases behind it, and nothing in the design needs 19. The scratch concurrency checks ran on 16, and the locking behaviour used is the same across these versions. The integration tests in slice 2 onwards will prove it on 18. |
 | **P7** | Dev runner for TypeScript (needed from slice 1) | (a) **`tsx`** for `npm run dev`, `tsc` for the production build (b) Node's built-in type stripping | **(a).** Node's type stripping only accepts "erasable" TypeScript syntax and needs `.ts` import paths, which conflicts with P4's `.js` imports and with some generated code. `tsx` is a dev-only dependency with no such limits. Decided now so `tsconfig` fits it; installed in slice 1. |
+
+### 2.1 Version check (2026-12-12)
+
+aditya asked for Node 26's LTS status and compatibility to be double-checked, with Node 24 as the
+fallback. Checked against the official Node.js release schedule and the npm registry:
+
+- **Node 26 is LTS.** Codename "Lithium", Active LTS since 2026-10-28, Maintenance LTS from
+  2027-10-20, end of life 2029-04-30. Latest release: **26.15.0** (2026-12-07), bundled with
+  **npm 11.21.3**. Node 24 is now in Maintenance LTS, so 26 is the current stable line.
+- **Every planned dependency supports Node 26**, judging by the `engines` field each package
+  publishes. That covers slice 0 and all later slices.
+
+| Dependency | Supported Node versions | Node 26 |
+|---|---|---|
+| eslint 10, @eslint/js 10 | ^20.19, ^22.13, >=24 | ✓ |
+| typescript-eslint 8.75 | ^18.18, ^20.9, >=21.1 | ✓ |
+| prettier 3.10, typescript 6.0.3, globals 17, tsx 4.23 | >=14 to >=18 | ✓ |
+| express 5.3, supertest 7.3, bcrypt 6, jsonwebtoken 9, pg | >=12 to >=18 | ✓ |
+| vitest 5.1 (and coverage-v8) | ^22.12, ^24, >=26 | ✓ |
+| prisma 7.10.1, @prisma/client 7.10.1 | ^20.19, ^22.12, >=24 | ✓ |
+| vite 8.4, @vitejs/plugin-react 6.3 | ^20.19, >=22.12 | ✓ |
+| react-router 8.5 | >=22.22 | ✓ |
+| jsdom 31.2 | ^22.22.2, ^24.15, >=26 | ✓ |
+| @playwright/test 1.66, @testing-library/react 16.3 | >=18 to >=20 | ✓ |
+
+- **Smoke test on Node 26.15.0** in a throwaway project outside the repo: installed the backend
+  dependencies for slices 0 to 3 at these versions, then ran `tsc` (strict, `NodeNext`), ESLint with
+  type-aware rules, a Vitest + Supertest + coverage run, `tsx`, a `bcrypt` hash (a native module),
+  and `prisma generate` / `db push` with Prisma 7.10.1. All worked. The frontend packages were
+  checked by `engines` only, and get the same treatment in slice 6.
+- **TypeScript:** 6.0.3 is a stable release; 7.0 is newer but typescript-eslint doesn't support it
+  yet (P3).
+- **PostgreSQL:** 18 rather than the brand-new 19 (P6).
+
+### 2.2 Consistent versions locally and in CI
+
+| What | How it's kept consistent |
+|---|---|
+| Node | `.nvmrc` holds the exact version (`26.15.0`). CI reads the same file (`node-version-file: .nvmrc`). `engines` in `package.json` says `>=26.15.0 <27`. |
+| npm | Comes bundled with that Node version (11.21.3), so it's the same everywhere. `engines` also names it. |
+| Wrong version installed locally | `.npmrc` sets `engine-strict=true`, so `npm install` refuses to run on a Node or npm outside `engines`, instead of only warning. |
+| Dependencies | `package-lock.json` is committed in commit 3 and updated in the same commit as each dependency change. CI uses `npm ci`, which installs exactly the lockfile and fails if it doesn't match `package.json`. |
+| Pre-release traps | The Prisma CLI is installed with an exact version (§4), because its npm `latest` tag is a release candidate. |
+| PostgreSQL | Docker Compose and the CI service container use the same image tag, pinned to an exact 18.x minor version when the file is written. |
+
+**npm 11.21 blocks install scripts by default.** Packages that run a script on install (found so
+far: `esbuild` via `tsx`, `bcrypt`, `prisma` and `@prisma/engines`) are skipped until approved with
+`npm install-scripts approve <package>`. npm then records the exact approved versions under
+`allowScripts` in `package.json`, which is committed and reviewed like any other change. This is a
+supply-chain safeguard: a dependency can't run code on your machine just by being installed. None
+of the slice 0 tools need an install script. The first approvals arrive with `tsx` in slice 1, each
+one explained in its commit.
 
 ---
 
@@ -62,7 +114,8 @@ event-ticket-booking/
 │           └── 01-create-test-database.sql   Creates ticketing_test on first start
 ├── docs/                          Architecture, ADR, database design, workflow, plans, specs
 ├── .gitignore
-├── .nvmrc                         Node 26
+├── .npmrc                         engine-strict=true
+├── .nvmrc                         Node 26.15.0
 ├── .prettierignore
 ├── .prettierrc.json
 ├── docker-compose.yml             Local PostgreSQL 18
@@ -80,9 +133,9 @@ layout in architecture §4.2.
 ## 4. Dependencies added in slice 0
 
 All are **dev dependencies at the root**, because they're tools for every package, not runtime code.
-Versions are the latest stable releases on npm as of 2026-12-12, installed with the normal `^`
-range and fixed by the committed `package-lock.json`. CI uses `npm ci`, which installs exactly
-what the lockfile says.
+Versions are the latest stable releases on npm as of 2026-12-12 (TypeScript is deliberately the
+latest 6.0 release, see P3), installed with the normal `^` range and fixed by the committed
+`package-lock.json`. CI uses `npm ci`, which installs exactly what the lockfile says (§2.2).
 
 | Package | Version | Why |
 |---|---|---|
@@ -223,12 +276,12 @@ Why it's set up this way:
 
 Each commit is small, does one thing, and leaves the repository working. All are `chore`, `build`
 or `ci` commits: there's no behaviour to test first in this slice (development workflow §2.4). Each
-one carries the Claude co-author trailer, and a ChatGPT trailer if ChatGPT contributed (D32).
+one carries the Claude co-author trailer (D32).
 
 | # | Commit | Files | Why in this position | How it's verified before committing |
 |---|---|---|---|---|
 | 1 | `chore: ignore build output, dependencies and env files` | `.gitignore` | First, so `node_modules`, `dist`, `coverage` and `.env` can never be committed by accident | `git status` stays clean after creating those paths |
-| 2 | `chore: pin Node.js 26` | `.nvmrc` | Every later step depends on the Node version | `node --version` matches |
+| 2 | `chore: pin Node.js 26.15.0 and enforce engine versions` | `.nvmrc`, `.npmrc` | Every later step depends on the Node version | `node --version` matches; `npm install` refuses a different Node version |
 | 3 | `build: set up npm workspaces with a backend package` | `package.json`, `backend/package.json`, `package-lock.json` | Establishes the layout (P1) and ES modules (P4) before any tool is installed into it | `npm install` succeeds; `npm ls --workspaces` lists `backend` |
 | 4 | `build(backend): add strict TypeScript configuration` | `tsconfig.json`, root and backend `package.json` (adds `typescript`, `@types/node`) | Lint and the later code both build on it | `npx tsc --showConfig` prints the expected settings |
 | 5 | `build: add Prettier` | `.prettierrc.json`, `.prettierignore`, `package.json` scripts | Formatting before linting, so later files are formatted from the start | `npm run format:check` passes; confirms `docs/` and `prompts/` are ignored |
