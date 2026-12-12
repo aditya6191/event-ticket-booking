@@ -1,3 +1,5 @@
+import { z } from 'zod';
+
 export type NodeEnv = 'development' | 'test' | 'production';
 
 export interface Config {
@@ -11,6 +13,38 @@ export class ConfigError extends Error {
   override name = 'ConfigError';
 }
 
-export function loadConfig(_env: NodeJS.ProcessEnv): Config {
-  throw new Error('Not implemented');
+const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']),
+  PORT: z.coerce.number().int().min(1).max(65535),
+  DATABASE_URL: z.string().min(1),
+});
+
+/**
+ * Reads and validates the environment once, at startup (architecture §11).
+ * There are no silent defaults: a missing or invalid variable stops the app.
+ */
+export function loadConfig(env: NodeJS.ProcessEnv): Config {
+  const parsed = envSchema.safeParse(env);
+  if (!parsed.success) {
+    const problems = parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`);
+    throw new ConfigError(`Invalid environment configuration. ${problems.join('; ')}`);
+  }
+
+  const { NODE_ENV: nodeEnv, PORT: port, DATABASE_URL: databaseUrl } = parsed.data;
+  if (nodeEnv === 'test') assertTestDatabase(databaseUrl);
+
+  return { nodeEnv, port, databaseUrl };
+}
+
+/**
+ * Tests truncate tables, so they must never run against development data
+ * (development workflow §3.3).
+ */
+function assertTestDatabase(databaseUrl: string): void {
+  const databaseName = URL.canParse(databaseUrl) ? new URL(databaseUrl).pathname.slice(1) : '';
+  if (!databaseName.endsWith('_test')) {
+    throw new ConfigError(
+      `NODE_ENV is test, so DATABASE_URL must point at a database whose name ends in _test (got "${databaseName}").`,
+    );
+  }
 }
