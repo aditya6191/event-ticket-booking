@@ -249,6 +249,51 @@ describe('concurrency', () => {
     expect(await testPrisma().booking.count()).toBe(0);
   });
 
+  describe('IT-8: deleting an event while a booking for it is in progress', () => {
+    const remove = (eventId: string, adminHeader: string) =>
+      request(app).delete(`/api/events/${eventId}`).set('Authorization', adminHeader);
+
+    // The test holds the event lock, queues both requests in a known order, then lets go.
+    // Whichever runs second sees the first one's result; there is never a booking without its event.
+    it('booking first: the booking succeeds and the delete is refused with 409', async () => {
+      const event = await buildEvent({ startsAt: STARTS, seatsAvailable: 10n });
+      const admin = await signedInAs('admin');
+      let booking: Promise<request.Response> | undefined;
+      let deletion: Promise<request.Response> | undefined;
+
+      await holdingEventLock(event.id, async () => {
+        booking = book(event.id, { tickets: 1 }).then((r) => r);
+        await waitForLockWaiters(1);
+        deletion = remove(event.id, admin.header).then((r) => r);
+        await waitForLockWaiters(2);
+      });
+
+      expect((await booking!).status).toBe(201);
+      expect((await deletion!).body.error.code).toBe('EVENT_HAS_BOOKINGS');
+      expect(await testPrisma().event.count()).toBe(1);
+      expect(await testPrisma().booking.count()).toBe(1);
+    });
+
+    it('delete first: the event is deleted and the booking gets 404', async () => {
+      const event = await buildEvent({ startsAt: STARTS, seatsAvailable: 10n });
+      const admin = await signedInAs('admin');
+      let booking: Promise<request.Response> | undefined;
+      let deletion: Promise<request.Response> | undefined;
+
+      await holdingEventLock(event.id, async () => {
+        deletion = remove(event.id, admin.header).then((r) => r);
+        await waitForLockWaiters(1);
+        booking = book(event.id, { tickets: 1 }).then((r) => r);
+        await waitForLockWaiters(2);
+      });
+
+      expect((await deletion!).status).toBe(204);
+      expect((await booking!).status).toBe(404);
+      expect(await testPrisma().event.count()).toBe(0);
+      expect(await testPrisma().booking.count()).toBe(0);
+    });
+  });
+
   it('IT-19: a request stuck behind a lock for over 4 s gets 503 before the lock is released', async () => {
     const event = await buildEvent({ startsAt: STARTS, seatsAvailable: 10n });
     let pending: Promise<request.Response> | undefined;
