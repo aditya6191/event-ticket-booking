@@ -4,6 +4,8 @@ import { errorHandler, notFoundHandler } from './shared/http/error-handler.js';
 export interface AppDependencies {
   /** Module routers, mounted under /api by the composition root. */
   routers: Router[];
+  /** When set, the built React app is served from this folder (deploy spec). */
+  staticDir?: string;
 }
 
 /** Builds the Express app without listening, so Supertest can drive it directly. */

@@ -8,6 +8,8 @@ export interface Config {
   databaseUrl: string;
   jwtSecret: string;
   bcryptCost: number;
+  /** Folder with the built React app, served by Express in production (deploy spec DP-1). */
+  staticDir?: string;
 }
 
 /** Thrown when the environment can't produce a valid configuration. */
