@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft for review. Nothing here is final until aditya approves it. |
+| **Status** | Draft for review. Decisions taken so far are in the [decision log](#decision-log). Everything else is still Proposed or Open. |
 | **Owner** | aditya |
 | **Source of requirements** | The assessment brief, *TDD Kata: Event Ticket Booking System* (PDF) |
 | **Related decisions** | [ADR 0001: Modular monolith](adr/0001-modular-monolith.md) |
@@ -16,6 +16,23 @@ Labels used throughout:
 - **Decided**: chosen by aditya.
 - **Proposed**: a suggestion from this draft. Needs approval before implementation.
 - **Open**: the brief is silent or ambiguous. Needs a decision, not an assumption.
+
+## Decision log
+
+Decisions made by aditya after the first review (2026-12-12). Each links to the section it changes.
+
+| # | Decision | Section |
+|---|---|---|
+| D1 | Overbooking is prevented with an **atomic conditional update** (`seatsAvailable >= n`) plus a **database CHECK constraint** (`seatsAvailable >= 0`). | §8.3 |
+| D2 | Cancellation is **transactional**: a booking can be cancelled only once and its seats restored only once. | §8.3 |
+| D3 | **Deleting an event that has bookings is blocked.** No cascading deletes. Booking history is preserved. | §5.3, §7, §12 (Q-B5a) |
+| D4 | Admins are created by a **seed script**. Registration can never create an admin. | §9.3 |
+| D5 | **Short-lived JWT access tokens, no refresh tokens.** Exact expiry and storage are decided during auth work. | §9.3 |
+| D6 | `POST /api/events/:id/add-seats` lives in the **events** module. | §5.3 |
+| D7 | Approved additions to the stack: **React Router, Zod, React Testing Library, Docker Compose** (local PostgreSQL), **Prisma Migrate**. | §2, §2.1 |
+| D8 | Search supports **all filters in the brief**: name, venue, category, date range, price range. | §12 (Q-E2) |
+| D9 | Money is stored in a **decimal database type**, never floating point. | §7, §12 (Q-D1) |
+| D10 | Event category is a **predefined set of allowed values**. | §7, §12 (Q-D2) |
 
 ---
 
@@ -82,27 +99,30 @@ theatre), date and time, ticket price, seats available.
 | Frontend | React, TypeScript, Vite, Tailwind CSS |
 | Backend | Node.js, Express, TypeScript |
 | Database | PostgreSQL |
-| Data access | Prisma (ORM and migrations) |
+| Data access | Prisma (ORM), Prisma Migrate (schema migrations) |
 | Authentication | JWT (token-based), bcrypt (password hashing) |
-| Testing | Vitest (unit and integration), Supertest (HTTP API tests), Playwright (end-to-end) |
+| Validation | Zod (request validation) |
+| Frontend routing | React Router |
+| Testing | Vitest (unit and integration), Supertest (HTTP API tests), React Testing Library (components), Playwright (end-to-end) |
+| Local database | PostgreSQL in Docker Compose |
 
 The brief's constraints are met: Node/TypeScript with Express, a real (not in-memory) database, JWT
 auth, React with Tailwind.
 
-### 2.1 Gaps in the stack that need a decision
+### 2.1 Gaps in the stack
 
-Building the features in the brief needs a few things the stack above does not cover. Each one is
-listed with the options. **None of these will be added without approval.**
+Building the features in the brief needed a few things the original stack did not cover. **Nothing
+marked Open will be added without approval.**
 
-| # | Need | Why it's needed | Options |
+| # | Need | Why it's needed | Status |
 |---|---|---|---|
-| S1 | Client-side routing | Login, Register, Events, My Bookings and Admin are separate screens in an SPA | (a) React Router (b) hand-rolled routing on `window.history` |
-| S2 | Request validation | Every endpoint must reject bad input with a clear error | (a) Zod, which gives schemas and TypeScript types from one definition (b) hand-written validator functions per module |
-| S3 | React component tests | Vitest runs them, but rendering and querying components needs a helper | (a) React Testing Library + jsdom (b) cover UI only through Playwright |
-| S4 | Coverage and test report | The brief asks for a test report and high coverage | (a) `@vitest/coverage-v8` plus a Vitest reporter (HTML or JUnit) (b) paste console output into the README |
-| S5 | Local PostgreSQL | Dev and integration tests need a running database | (a) Docker Compose file (b) a locally installed PostgreSQL, documented in the README |
-| S6 | Environment config | DB URL, JWT secret, token lifetime | (a) `dotenv` (b) Node's built-in `--env-file` flag (Node 20.6+), no dependency |
-| S7 | CORS | Only needed if frontend and backend run on different origins in production | (a) `cors` package (b) avoid it: Vite dev proxy locally, and serve the built SPA from Express or the same domain in production |
+| S1 | Client-side routing | Login, Register, Events, My Bookings and Admin are separate screens in an SPA | **Decided (D7):** React Router |
+| S2 | Request validation | Every endpoint must reject bad input with a clear error | **Decided (D7):** Zod. Schemas live in each module's `*.validation.ts` and are called from the controller, so services receive already-validated input |
+| S3 | React component tests | Vitest runs them, but rendering and querying components needs a helper | **Decided (D7):** React Testing Library (it needs a DOM environment such as jsdom, which comes with it in practice; flagged so it is not a surprise) |
+| S4 | Coverage and test report | The brief asks for a test report and high coverage | **Open:** (a) `@vitest/coverage-v8` plus a Vitest reporter (HTML or JUnit) (b) paste console output into the README |
+| S5 | Local PostgreSQL | Dev and integration tests need a running database | **Decided (D7):** Docker Compose |
+| S6 | Environment config | DB URL, JWT secret, token lifetime | **Open:** (a) `dotenv` (b) Node's built-in `--env-file` flag (Node 20.6+), no dependency |
+| S7 | CORS | Only needed if frontend and backend run on different origins in production | **Open:** (a) `cors` package (b) avoid it: Vite dev proxy locally, and serve the built SPA from Express or the same domain in production |
 
 ---
 
@@ -130,6 +150,7 @@ A single Git repository with two independent packages. No monorepo tooling, each
 /
 ├── backend/            Express API
 ├── frontend/           React SPA
+├── docker-compose.yml  Local PostgreSQL (dev and test databases)
 ├── docs/               This document, ADRs, the assessment brief
 ├── prompts/            AI chat history (required deliverable)
 └── README.md
@@ -252,13 +273,31 @@ separate is the current plan, since it was part of the chosen module list.
 ### 5.3 `events`
 
 - **Owns:** the `Event` record and seat inventory (`seatsAvailable`).
-- **Endpoints:** create, list upcoming, search, update, delete, and (proposed) add-seats.
-- **Rules enforced here:** unique event code; any rules on add-seats input.
+- **Endpoints:** create, list upcoming, search, update, delete, and add-seats.
+- **Rules enforced here:** unique event code; event deletion is blocked when the event has bookings
+  (D3); any rules on add-seats input.
 - **Exposes to `bookings`:** read an event, and **reserve / release seats** inside a transaction it is given.
+- **Needs from `bookings`:** a way to ask "does this event have bookings?" before deleting. See the
+  dependency note below.
 
-**Placement question (Q-M2):** the brief lists `POST /api/events/:id/add-seats` under *Bookings*, but
-it only changes an event's seat inventory and is admin-only. The proposal is to put it in `events`,
+**Add-seats placement (Decided, D6):** the brief lists `POST /api/events/:id/add-seats` under
+*Bookings*, but it only changes an event's seat inventory and is admin-only. It lives in `events`,
 because `events` owns `seatsAvailable`. If it lived in `bookings`, two modules would write the same column.
+
+**Dependency note on delete (Open, Q-M3):** D3 means the events module must know whether bookings
+exist, but `bookings → events` is the only allowed direction, and `events → bookings` would create a
+cycle. Options:
+
+- (a) **Rely on the database.** The `Booking.eventId` foreign key uses `ON DELETE RESTRICT`. The
+  events repository attempts the delete, and translates Prisma's foreign-key error into a clear
+  `ConflictError`. No module dependency is added, and the rule is guaranteed even under concurrency.
+- (b) **Inject a check.** The events service takes a small `EventBookingsChecker` interface in its
+  constructor, implemented by `bookings` and wired in the composition root. The rule is visible in
+  the service and unit-testable, but adds an abstraction.
+- (c) Both: (b) for a clear error and unit tests, (a) as the safety net.
+
+**Recommendation: (c).** The FK restriction is cheap and is needed anyway to honour "no cascading
+deletion". The injected check makes the rule explicit in the service, where business rules belong.
 
 ### 5.4 `bookings`
 
@@ -327,6 +366,7 @@ that the booking exists)?
 frontend/src/
 ├── api/              One fetch wrapper (base URL, token header, error parsing) + one file per module
 ├── auth/             Auth context: current user, token, login/logout
+├── routes/           React Router route table, protected-route and admin-route guards
 ├── features/
 │   ├── auth/         Login and Register pages
 │   ├── events/       Event list, search/filter, event card, book dialog
@@ -348,7 +388,10 @@ frontend/src/
 
 ---
 
-## 7. Data model (Proposed)
+## 7. Data model (Proposed, first draft)
+
+A full review of the database design and domain model is the next step, before implementation.
+This is the starting point for that review.
 
 ```
 User
@@ -356,7 +399,7 @@ User
   email          unique
   passwordHash
   name           (Open: Q-D5, is a name collected at registration?)
-  role           USER | ADMIN
+  role           USER | ADMIN, default USER        (D4: only the seed script creates ADMIN)
   createdAt
 
 Event
@@ -364,22 +407,32 @@ Event
   code           unique                 ← "event code"
   name
   venue
-  category       (Open: Q-D2)
+  category       enum of allowed values (D10; exact list Open: Q-D2)
   startsAt       timestamp with time zone, stored in UTC
-  ticketPrice    (Open: Q-D1)
-  seatsAvailable integer, >= 0 (database CHECK constraint)
+  ticketPrice    NUMERIC / Prisma Decimal (D9; precision and currency Open: Q-D1)
+  seatsAvailable integer, CHECK (seatsAvailable >= 0)   (D1)
   createdAt, updatedAt
 
 Booking
   id             UUID, primary key
   userId         → User
-  eventId        → Event                (Open: Q-B5, behaviour on event delete)
-  tickets        integer, >= 1
-  totalPrice     ticketPrice × tickets, copied at booking time
+  eventId        → Event, ON DELETE RESTRICT            (D3: no cascade)
+  tickets        integer, CHECK (tickets >= 1)
+  totalPrice     NUMERIC / Prisma Decimal, ticketPrice × tickets, copied at booking time (D9)
   status         CONFIRMED | CANCELLED
   bookedAt       timestamp with time zone
   cancelledAt    nullable timestamp     (not required by the brief; Open: Q-D4)
 ```
+
+**Money in code.** Prisma returns `NUMERIC` columns as `Decimal` objects, not JavaScript numbers.
+`totalPrice` must be computed with `Decimal` arithmetic (`ticketPrice.mul(tickets)`), never by
+converting to `number` first, or the floating-point problem comes back in the application layer.
+How prices are sent over JSON (as a string such as `"49.99"`, or as a number) is **Open (Q-D6)**.
+A string keeps exact precision; a number is easier for the frontend.
+
+**Constraints Prisma can't declare.** Prisma's schema language has no `CHECK` constraints. They are
+added by editing the SQL of the Prisma Migrate migration that creates the table, which Prisma
+supports. This is worth knowing for the interview: the schema file alone won't show them.
 
 Design notes:
 
@@ -399,8 +452,11 @@ Design notes:
 
 - **One `PrismaClient`** for the process, created in `shared/db`.
 - **Only repositories import Prisma.** Services and controllers never do.
-- **Schema changes only through Prisma Migrate**, committed to the repo.
-- **Separate databases** for development and tests, so tests can wipe data freely.
+- **Schema changes only through Prisma Migrate** (Decided, D7), committed to the repo.
+- **Separate databases** for development and tests, so tests can wipe data freely. Both run in the
+  Docker Compose PostgreSQL container (D7).
+- **Seed script** (`prisma/seed.ts`, run with Prisma's seed command) creates the admin user from
+  environment variables (D4). Whether it also creates sample events is **Open (Q-D7)**.
 
 ### 8.2 Transactions
 
@@ -420,7 +476,11 @@ the events table directly.
 to the same database. That is acceptable, and expected, in a monolith with one database. It would need
 redesigning if the modules were ever split into services (see the ADR).
 
-### 8.3 Concurrency and overbooking (needs a decision: Q-B1)
+### 8.3 Concurrency and overbooking (Decided: D1, D2)
+
+**Decision:** Option A below (atomic conditional update) plus a `CHECK (seatsAvailable >= 0)`
+constraint for booking, and a transactional conditional status update for cancellation. The
+analysis that led to it is kept here because it is likely to come up in the interview.
 
 **This is the biggest risk in the design.** The rule "tickets must not exceed seats available, and
 seats must not change on an invalid request" is easy to break under concurrent requests:
@@ -439,13 +499,31 @@ at PostgreSQL's default isolation level (Read Committed).
 | C. Serializable isolation | Run the transaction at `SERIALIZABLE`, retry on serialization failure | Database guarantees correctness | Needs retry logic, harder to test and explain |
 | D. Optimistic locking | `version` column, update only if version unchanged, retry otherwise | Common pattern | Extra column, retry logic, more moving parts than A |
 
-**Recommendation: Option A**, backed by the `CHECK (seatsAvailable >= 0)` constraint as a last line
-of defence. It is the simplest correct option and the easiest to defend in an interview.
+**Chosen: Option A**, backed by the `CHECK (seatsAvailable >= 0)` constraint as a last line of
+defence. It is the simplest correct option and the easiest to defend in an interview.
+
+**Booking flow, in one transaction:**
+
+1. Conditionally decrement: `seatsAvailable = seatsAvailable - n WHERE id = $1 AND seatsAvailable >= n`
+   (and the event has not started; whether that check is also in the `WHERE` clause or done in the
+   service first is an implementation detail for review).
+2. If 0 rows changed, roll back and read the event to report the right error: not found, already
+   started, or not enough seats. Seats are unchanged, as the brief requires.
+3. Insert the `Booking` with the price snapshot.
+
+**Cancellation flow, in one transaction (D2):**
 
 The same race exists for **double cancellation**: two cancel requests for one booking could both see
-`CONFIRMED` and return the tickets twice. The same technique fixes it:
-`UPDATE bookings SET status = 'CANCELLED' WHERE id = $1 AND status = 'CONFIRMED'`, and only release
-seats if exactly one row changed.
+`CONFIRMED` and return the tickets twice. The fix:
+
+1. Conditionally update: `status = 'CANCELLED' WHERE id = $1 AND status = 'CONFIRMED'`.
+2. Release the booking's seats **only if exactly one row changed**. If 0 rows changed, the booking
+   was already cancelled (or doesn't exist), so nothing is restored.
+3. Ownership and "before the event starts" are checked first, in the service, so a rejected request
+   changes nothing.
+
+Both steps commit together or not at all, so seats can never be restored without the status
+changing, or the reverse.
 
 **Testing it:** an integration test fires several booking requests in parallel against a real test
 database and asserts the final seat count and number of bookings. Unit tests with fakes cannot prove
@@ -458,7 +536,9 @@ this, so it must be an integration test.
 ### 9.1 Flow (Proposed)
 
 1. **Register:** validate input → check email not taken → bcrypt-hash the password → create user with
-   role `USER` → respond with the user (never the hash). **Open (Q-U3):** also log the user in by
+   role `USER`, always (D4) → respond with the user (never the hash). The register schema has no
+   `role` field, so a client can't set it. **Open (Q-U8):** if a client sends `role` anyway, reject
+   the request with 400, or silently ignore the field? **Open (Q-U3):** also log the user in by
    returning a token?
 2. **Login:** find user by email → `bcrypt.compare` → on success, sign a JWT → respond with the token
    and basic user info. On failure, return one generic "invalid email or password" message so the API
@@ -476,19 +556,17 @@ data in the token.
 
 ### 9.3 Decisions needed
 
-- **Q-U1. How does an admin come into existence?** The brief has admin-only endpoints but no way to
-  create an admin. Registration must not let users pick their own role. Options: (a) a seed script
-  that creates an admin from environment variables, (b) a CLI command to promote a user, (c) a fixed
-  admin email list in config. **(a) is the simplest to set up for reviewers.**
-- **Q-U2. Token lifetime and refresh.** The brief only asks for token-based auth. Options: (a) one
-  access token with a fixed expiry (e.g. 1 hour or 1 day) and no refresh: user logs in again when it
-  expires, (b) short access token plus a refresh token, which adds an endpoint, storage and rotation
-  logic not in the brief. **(a) is proposed** to stay inside the brief's scope.
-- **Q-U4. Where the frontend stores the token.** (a) `localStorage`: survives reload, but readable by
+- **Q-U1. How does an admin come into existence? Decided (D4):** a seed script creates the admin
+  from environment variables. Registration never creates an admin.
+- **Q-U2. Token lifetime and refresh. Decided (D5):** short-lived access tokens, no refresh tokens.
+  The user logs in again when the token expires. **Still open:** the exact expiry, decided during
+  auth work.
+- **Q-U4. Where the frontend stores the token. Open, deferred to auth work (D5).** (a) `localStorage`: survives reload, but readable by
   any script if there is ever an XSS bug, (b) memory only: safer, but the user is logged out on
   reload, (c) an `httpOnly` cookie set by the server: not readable by scripts, but brings CSRF
   protection and cookie config into scope, and changes how the API sends the token. This is a real
-  security trade-off to be ready to discuss.
+  security trade-off to be ready to discuss. Note that with short-lived tokens and no refresh,
+  option (b) would log users out on every page reload, so in practice the choice is (a) or (c).
 - **Q-U5. Role freshness.** If the role is read from the token, a user demoted from admin stays admin
   until the token expires. Reading the role from the database on each request avoids that at the cost
   of a query. With short-lived tokens and no demotion feature, reading from the token is likely fine.
@@ -516,7 +594,7 @@ data in the token.
 |---|---|---|---|
 | Unit | Vitest | Services: every business rule, with fake repositories | None |
 | API / integration | Vitest + Supertest | Routes, validation, status codes, auth and role guards, error format, Prisma repositories, transactions, concurrency | Real PostgreSQL test database |
-| Frontend component | Vitest (+ S3) | Form validation, Book/Cancel button states, admin-only UI | None, API mocked |
+| Frontend component | Vitest + React Testing Library | Form validation, Book/Cancel button states, admin-only UI | None, API mocked |
 | End-to-end | Playwright | A few critical journeys through the real UI and API | Real test database |
 
 Proposed end-to-end journeys (a small number, since they are slow): register and log in; browse,
@@ -524,8 +602,9 @@ search and book; view and cancel a booking; admin creates an event and adds seat
 
 ### 10.3 Test database (Proposed)
 
-- A dedicated database (e.g. `ticketing_test`) set by environment variable.
-- Migrations applied before the suite runs.
+- A dedicated database (e.g. `ticketing_test`) set by environment variable, in the same Docker
+  Compose PostgreSQL container as the dev database.
+- Migrations applied with Prisma Migrate (`prisma migrate deploy`) before the suite runs.
 - Tables truncated between tests so each test starts clean.
 - Integration tests run serially against the database to avoid tests interfering with each other.
 
@@ -537,6 +616,10 @@ cases are for aditya to define.** The questions in section 12 will add to this l
 | Rule | Unit (service) | API (Supertest) | E2E |
 |---|---|---|---|
 | Unique event code (create and update) | ✓ | ✓ (409 + DB constraint) | |
+| Event with bookings can't be deleted (D3) | ✓ | ✓ (FK restriction) | |
+| Registration never creates an admin (D4) | ✓ | ✓ | |
+| Cancellation restores seats exactly once, even under concurrent requests (D2) | | ✓ (parallel requests) | |
+| Search by each filter in the brief (D8) | ✓ | ✓ | ✓ |
 | Ticket count: integer, ≥ 1, ≤ seats available, seats unchanged on failure | ✓ | ✓ | |
 | No booking past events | ✓ | ✓ | |
 | Booking record contents and price snapshot | ✓ | ✓ | |
@@ -570,15 +653,25 @@ flagged here for approval.
 
 ## 12. Open questions
 
-These are things the brief does not decide. Implementation will not assume an answer.
+These are things the brief does not decide. Implementation will not assume an answer. Questions
+already answered are marked **Decided** with a link to the decision log, so the history stays visible.
+
+### Modules
+
+- **Q-M1.** Keep `users` separate from `auth` (current plan) or fold it in (section 5.1).
+- **Q-M2. Decided (D6):** add-seats lives in `events`.
+- **Q-M3.** How `events` learns an event has bookings without a dependency cycle (section 5.3).
+  Recommendation: FK `RESTRICT` plus an injected check.
 
 ### Events
 
 - **Q-E1.** What does "upcoming" mean for `GET /api/events`: `startsAt > now`? Include sold-out events
   (the UI needs them, to show a disabled Book button)?
-- **Q-E2.** Search semantics. Name and venue: partial, case-insensitive match? Category: exact match?
-  Date and price ranges: inclusive bounds? Can filters be combined (AND)? Does search include past
-  events?
+- **Q-E2.** **Decided (D8):** search supports all five filters in the brief (name, venue, category,
+  date range, price range). **Still open, the matching rules:** Name and venue: partial,
+  case-insensitive match? Category: exact match? Date and price ranges: inclusive bounds, and can one
+  side be left open (e.g. only a minimum price)? Are filters combined with AND? Does search include
+  past events? How are invalid filters handled (e.g. min price above max price, unknown category)?
 - **Q-E3.** Sorting and pagination for list and search. Not in the brief. Sort by date ascending? No
   pagination?
 - **Q-E4.** Event code: who chooses it (admin types it, or generated)? Any format? Is uniqueness
@@ -591,15 +684,19 @@ These are things the brief does not decide. Implementation will not assume an an
 
 ### Bookings
 
-- **Q-B1.** Concurrency strategy (section 8.3). Recommendation: conditional atomic update.
+- **Q-B1. Decided (D1, D2):** conditional atomic update plus CHECK constraint; transactional,
+  once-only cancellation (section 8.3).
 - **Q-B2.** At the exact start time, is the event "passed"? (Proposed: `startsAt <= now` counts as
   started, for both booking and cancellation.)
 - **Q-B3.** Can a user book the same event more than once? The brief doesn't forbid it.
 - **Q-B4.** Can admins book tickets like regular users?
-- **Q-B5.** **Deleting an event that has bookings.** Options: (a) block the delete with a 409 while
-  there are confirmed bookings, (b) cascade-delete its bookings, which silently erases users' booking
-  records, (c) soft-delete the event and keep bookings, (d) mark its bookings cancelled. This is a
-  business rule and needs your call.
+- **Q-B5. Decided (D3):** deleting an event that has bookings is blocked. No cascade.
+  - **Q-B5a (Open, needs confirming):** does "has bookings" include **cancelled** bookings? Reading
+    the decision's goal ("don't lose booking history"), this draft assumes **yes, any booking blocks
+    the delete**, since cancelled bookings are history too. Please confirm.
+  - **Q-B5b (Open):** with deletion blocked, an admin has no way to retire an event that has sold
+    tickets. Is that acceptable for this assessment, or is some other action wanted later (out of
+    scope for now)?
 - **Q-B6.** Does `GET /api/bookings/me` include cancelled bookings? Should each booking include the
   event's details (name, date, venue) so the page can render it in one request? Sort order?
 - **Q-B7.** Is there an upper limit on tickets per booking (other than seats available)? The brief
@@ -607,25 +704,33 @@ These are things the brief does not decide. Implementation will not assume an an
 
 ### Users and auth
 
-- **Q-U1** to **Q-U7**: see section 9.3.
+- **Q-U1. Decided (D4)** and **Q-U2. Decided (D5)**, see section 9.3.
+- **Q-U2a.** Exact token expiry. Deferred to auth work.
+- **Q-U4.** Token storage on the frontend. Deferred to auth work.
+- **Q-U5** to **Q-U7**: see section 9.3.
+- **Q-U8.** Reject or ignore a `role` field sent to register (section 9.1).
 
 ### Data
 
-- **Q-D1.** Money type. Options: integer minor units (e.g. paise/cents), or PostgreSQL `NUMERIC`
-  (Prisma `Decimal`). Never floating point. Which currency? Integer minor units are simplest to compute
-  and test.
-- **Q-D2.** Category: a fixed list (database enum of concert, conference, sports, theatre), or free
-  text? The brief says "e.g.", so the list may not be complete.
+- **Q-D1. Decided (D9):** a decimal database type (PostgreSQL `NUMERIC`, Prisma `Decimal`).
+  **Still open:** precision and scale (e.g. `NUMERIC(10, 2)`), and which currency the app uses.
+- **Q-D2. Decided (D10):** a predefined set of allowed values. **Still open:** the exact list. The
+  brief gives concert, conference, sports and theatre as *examples*. Use exactly those four, or add
+  more? Also: a PostgreSQL enum (changing the list needs a migration) or a text column checked by
+  Zod and a CHECK constraint? This draft assumes a Prisma enum, which maps to a PostgreSQL enum.
 - **Q-D3.** Should events also store total capacity? The brief only asks for seats available, so
   "sold X of Y" can't be shown without it.
 - **Q-D4.** Store `cancelledAt` on bookings? Not required, but useful for auditing.
 - **Q-D5.** Does registration collect a name, or only email and password?
+- **Q-D6.** How prices travel over JSON: decimal string or number (section 7).
+- **Q-D7.** Does the seed script also create sample events for reviewers?
 
 ### Repository and process
 
 - **Q-R1.** Two separate packages or npm workspaces (section 3.1).
 - **Q-R2.** Automated module-boundary lint rule (section 4.4).
-- **Q-R3.** The stack gaps S1 to S7 in section 2.1.
+- **Q-R3.** Stack gaps: S1, S2, S3 and S5 **Decided (D7)**. S4 (coverage and test report), S6 (env
+  config) and S7 (CORS) still open, section 2.1.
 - **Q-R4.** The brief says the submitted repo may be public. Should the assessment PDF itself be
   committed to `docs/`, or kept out of a public repo?
 - **Q-R5.** Deployment (optional brownie points). Not designed here. It would affect S7 (CORS) and
