@@ -2,14 +2,14 @@
 
 | | |
 |---|---|
-| **Status** | Draft for review. Model and concurrency approach agreed (2026-12-12); decisions D14 to D20 applied. The cancellation transaction in §7.2 is a new proposal awaiting approval. No Prisma schema or migration will be written until aditya approves this document. |
+| **Status** | Final draft for review. Model, event-first locking and all decisions up to D27 applied (2026-12-12). Two open questions remain (§12). No Prisma schema or migration will be written until aditya approves this document. |
 | **Owner** | aditya |
 | **Database** | PostgreSQL, accessed through Prisma, schema managed with Prisma Migrate |
-| **Related** | [Architecture](architecture.md) (decision log D1 to D20), [ADR 0001](adr/0001-modular-monolith.md) |
+| **Related** | [Architecture](architecture.md) (decision log D1 to D27), [ADR 0001](adr/0001-modular-monolith.md) |
 
 Labels follow the architecture doc: **Decided** (aditya's call, with its decision number),
 **Proposed** (a suggestion in this draft), **Open** (needs a decision). Open questions in this
-document are numbered **DB-Q1** onwards and collected in section 10.
+document are numbered **DB-Q1** onwards and collected in section 12.
 
 ---
 
@@ -22,11 +22,11 @@ From the assessment brief, plus decisions already taken:
 | Event has unique ID, event code, name, venue, category, date and time, ticket price, seats available | Brief | `events` |
 | No two events share an event code | Brief | `UNIQUE (code)` |
 | Category from a predefined set: concert, conference, sports, theatre | D10, D12 | `event_category` enum |
-| Tickets per booking: whole number ≥ 1, ≤ seats available, seats unchanged on failure | Brief | `CHECK (tickets >= 1)`, conditional update (section 7) |
-| No overbooking under concurrent requests | D1 | Conditional update + `CHECK (seats_available >= 0)` |
+| Tickets per booking: whole number ≥ 1, ≤ seats available, seats unchanged on failure | Brief | `CHECK (tickets >= 1)`, validation under the event lock (section 7) |
+| No overbooking under concurrent requests | D1, D21 | Event row lock, conditional update, `CHECK (seats_available >= 0)` |
 | Booking stores user, event, tickets, total price at time of booking, booking time, status | Brief | `bookings` |
 | Status is confirmed or cancelled | Brief | `booking_status` enum |
-| Cancel once only, seats restored once only, in a transaction | Brief, D2 | Conditional status update (section 7) |
+| Cancel once only, seats restored once only, never after the event starts | Brief, D2, D21 | Event row lock, fresh time after the lock, conditional status update (section 7) |
 | Any booking (cancelled too) blocks event deletion, enforced by the database | D3, D11 | `bookings.event_id` FK `ON DELETE RESTRICT` |
 | Admins only from a seed script | D4 | `users.role` defaults to `user` |
 | Money as `DECIMAL(10,2)`, INR, decimal strings in the API | D9, D13 | `ticket_price`, `unit_price` |
@@ -34,9 +34,13 @@ From the assessment brief, plus decisions already taken:
 | Unit price stored, total checked by the database | D15 | `unit_price`, `bookings_total_price_matches` |
 | Inventory changes only through booking, cancellation and add-seats | D16 | No other code path writes `seats_available` |
 | Free events allowed | D17 | `CHECK (ticket_price >= 0)` |
-| Emails lowercase, event codes in one consistent case, both unique | D18 | Normalised before saving, `UNIQUE` constraints |
+| Emails trimmed + lowercase, event codes trimmed + uppercase, both unique | D18, D22 | Normalised in the service, `UNIQUE` constraints |
 | `cancelled_at`, Prisma-generated UUIDs, injected application clock | D19 | `bookings.cancelled_at`, `@default(uuid())`, `$now` parameter |
 | No total capacity, no event-detail snapshots, repeat bookings allowed | D20 | No extra columns, no unique index on `(user_id, event_id)` |
+| Total too large for `DECIMAL(12,2)`: clear 422, seats unchanged | D23 | Service check under the lock, before any write |
+| PostgreSQL enums, lowercase values | D24 | `user_role`, `event_category`, `booking_status` |
+| Registration collects a name | D26 | `users.name NOT NULL` |
+| At exactly `starts_at` the event has started | D27 | Booking and cancel allowed only while `now < starts_at` |
 
 ---
 
@@ -60,7 +64,7 @@ There are three entities. Each is owned by exactly one backend module.
 - **No `tickets` table.** A booking holds a ticket *count*. The brief never asks for individual
   ticket identities (e.g. QR codes per ticket).
 - **No `categories` table.** Categories are a fixed set (D10, D12), so an enum is simpler than a
-  lookup table. See DB-Q6 for the trade-off.
+  lookup table (D24).
 - **No audit/history table.** Booking history is preserved by never deleting bookings (section 6),
   not by a separate log.
 - **No capacity or event snapshot columns (D20).** Events store only remaining seats, and bookings
@@ -79,9 +83,9 @@ erDiagram
 
     users {
         uuid id PK
-        text email UK "unique, stored lowercase"
+        text email UK "unique, trimmed and lowercase"
         text password_hash "bcrypt hash, never returned by API"
-        text name "nullable, pending Q-D5"
+        text name "required"
         user_role role "user or admin, default user"
         timestamptz created_at
         timestamptz updated_at
@@ -89,7 +93,7 @@ erDiagram
 
     events {
         uuid id PK
-        text code UK "unique, stored in one case"
+        text code UK "unique, trimmed and uppercase"
         text name
         text venue
         event_category category "concert, conference, sports, theatre"
@@ -133,20 +137,20 @@ brief doesn't ask to record which admin created an event, so there is no `create
 | Type | Values | Notes |
 |---|---|---|
 | `user_role` | `user`, `admin` | Registration always creates `user` (D4). |
-| `event_category` | `concert`, `conference`, `sports`, `theatre` | D12. Adding a value later is one migration (`ALTER TYPE ... ADD VALUE`). Removing one is harder. See DB-Q6. |
+| `event_category` | `concert`, `conference`, `sports`, `theatre` | D12. Adding a value later is one migration (`ALTER TYPE ... ADD VALUE`). Removing one is harder. |
 | `booking_status` | `confirmed`, `cancelled` | Wording from the brief. A booking is created `confirmed`. The only change allowed is `confirmed` → `cancelled`. |
 
-**Proposed (DB-Q7):** enum values are lowercase in the database and the API, matching the brief's
-own wording ("confirmed or cancelled", "concert"). Prisma allows lowercase enum values.
+**Decided (D24):** PostgreSQL enums, with lowercase values in the database and the API, matching
+the brief's own wording ("confirmed or cancelled", "concert"). Prisma allows lowercase enum values.
 
 ### 4.2 `users`
 
 | Column | Type | Null | Default | Constraints | Notes |
 |---|---|---|---|---|---|
 | `id` | `uuid` | No | Prisma `uuid()` (D19) | **PK** `users_pkey` | Generated in the application. |
-| `email` | `text` | No | | **UNIQUE** `users_email_key` | Lowercased before saving and before lookup at login (D18), so `Alice@x.com` and `alice@x.com` are the same account. Format checked by Zod, not the DB. |
+| `email` | `text` | No | | **UNIQUE** `users_email_key` | Trimmed and lowercased in the service before saving and before lookup at login (D18, D22), so `Alice@x.com` and `alice@x.com` are the same account. Format checked by Zod, not the DB. |
 | `password_hash` | `text` | No | | | bcrypt output (60 characters). The plain password is never stored. Never selected into API responses. |
-| `name` | `text` | Pending Q-D5 | | | Only if registration collects a name. |
+| `name` | `text` | No | | | Collected at registration (D26). Trimmed, non-empty (checked by Zod). |
 | `role` | `user_role` | No | `'user'` | | Only the seed script writes `admin` (D4). |
 | `created_at` | `timestamptz` | No | `now()` | | |
 | `updated_at` | `timestamptz` | No | `now()` | | Maintained by Prisma `@updatedAt`. |
@@ -156,11 +160,11 @@ own wording ("confirmed or cancelled", "concert"). Prisma allows lowercase enum 
 | Column | Type | Null | Default | Constraints | Notes |
 |---|---|---|---|---|---|
 | `id` | `uuid` | No | Prisma `uuid()` (D19) | **PK** `events_pkey` | The brief's "unique ID". Used in URLs (`/api/events/:id`). |
-| `code` | `text` | No | | **UNIQUE** `events_code_key` | The brief's "event code". Normalised to one case before saving and before the duplicate check (D18). Which case: DB-Q11. |
+| `code` | `text` | No | | **UNIQUE** `events_code_key` | The brief's "event code". Trimmed and uppercased in the service before saving and before the duplicate check, on create and update (D18, D22). |
 | `name` | `text` | No | | | Searchable (partial match rules: Q-E2). |
 | `venue` | `text` | No | | | Searchable. |
 | `category` | `event_category` | No | | enum | D12. |
-| `starts_at` | `timestamptz` | No | | | The brief's "date and time". Stored as an absolute instant (UTC). "Has started" means `starts_at <= now` (Q-B2). |
+| `starts_at` | `timestamptz` | No | | | The brief's "date and time". Stored as an absolute instant (UTC). "Has started" means `now >= starts_at`, so at exactly `starts_at` it has started (D27). |
 | `ticket_price` | `DECIMAL(10,2)` | No | | **CHECK** `events_ticket_price_non_negative` (`>= 0`, D17) | Current price in INR. ₹0 allowed (free events). Changing it never affects existing bookings. Max ₹99,999,999.99. |
 | `seats_available` | `integer` | No | | **CHECK** `events_seats_available_non_negative` (`>= 0`) | Remaining tickets. Written only by booking, cancellation and add-seats, always with atomic updates (D16, section 7). Never by `PUT /api/events/:id`. |
 | `created_at` | `timestamptz` | No | `now()` | | |
@@ -196,7 +200,6 @@ the brief. No index is added "just in case", because each one slows writes sligh
 | `events_pkey` | `events(id)` | PK (automatic) | Every `/api/events/:id/...` route, booking |
 | `events_code_key` | `events(code)` | Unique (automatic) | Duplicate-code check |
 | `events_starts_at_idx` | `events(starts_at)` | B-tree | `GET /api/events` (upcoming = `starts_at > now`, sorted by date), date-range search |
-| `events_category_starts_at_idx` | `events(category, starts_at)` | B-tree | Category search, which will usually also filter to upcoming events. *Open (DB-Q15).* |
 | `bookings_pkey` | `bookings(id)` | PK (automatic) | Cancel |
 | `bookings_user_id_booked_at_idx` | `bookings(user_id, booked_at DESC)` | B-tree | `GET /api/bookings/me`, newest first (sort order is Q-B6) |
 | `bookings_event_id_idx` | `bookings(event_id)` | B-tree | The `RESTRICT` check when an event is deleted. Without it, every event delete scans the whole bookings table. |
@@ -212,6 +215,8 @@ more than once (D20).
   the trade-off can be explained.
 - **Price range.** Price-range search will almost always be combined with "upcoming", so the
   `starts_at` index narrows it first.
+- **Category.** No `(category, starts_at)` index for now (D25). `starts_at` narrows category
+  searches first. It can be added later if a measured query needs it.
 
 ---
 
@@ -235,9 +240,10 @@ more than once (D20).
 
 - **One source of truth:** `events.seats_available`. It is never computed from bookings at request
   time, so reads are cheap and the "is it sold out?" check is a single column.
-- **It only changes through atomic SQL updates** (section 7): `- n` on booking, `+ n` on cancellation,
-  `+ n` on add-seats. Application code never reads the count, changes it in JavaScript and writes it
-  back, because that pattern loses updates under concurrency.
+- **It only changes under the event row lock** (section 7): `- n` on booking, `+ n` on
+  cancellation, `+ n` on add-seats, always as relative SQL updates (`seats_available - n`), never by
+  writing back a number computed in JavaScript.
+- **It is guarded against `integer` overflow** (section 7.5, approach in DB-Q16).
 - **The database refuses a negative count** (`CHECK (seats_available >= 0)`), whatever the code does.
 - **Sold out** is simply `seats_available = 0`. No extra flag is stored, so it can't drift.
 - **`PUT /api/events/:id` never writes `seats_available` (D16).** Otherwise an admin submitting a
@@ -255,29 +261,27 @@ more than once (D20).
   Storing the unit price as well makes the snapshot explicit (what was the ticket price when this
   was bought?) and lets the database check the arithmetic with
   `CHECK (total_price = unit_price * tickets)`.
-- **The snapshot is consistent under concurrency.** The price is read *after* the event row has been
-  locked by the seat decrement, in the same transaction (section 7.1). An admin's price change running
-  at the same moment waits for the lock, so the booking can never use a price from before the seats
-  were taken and a total from after, or the reverse.
+- **The snapshot is consistent under concurrency.** The price is read from the locked event row, in
+  the same transaction that writes the booking (section 7.2). An admin's price change running at the
+  same moment waits for the lock.
 - **Arithmetic happens in `Decimal`**, in the service, never in JavaScript `number`. Prices leave the
   API as strings such as `"499.00"` (D13).
 - **Precision (D14):** prices are `DECIMAL(10,2)` (up to ₹99,999,999.99), totals are
   `DECIMAL(12,2)` (up to ₹9,999,999,999.99), so a large booking doesn't overflow. A total can still
-  exceed 12 digits in theory (a ₹9.99 crore ticket × 101 tickets). The database would reject that
-  insert, the transaction rolls back, and no seats are taken. **Open (DB-Q12):** should the service
-  check for this first and return a clear 422, or is a 500 acceptable for such an unrealistic case?
+  exceed that in theory (a ₹9.99 crore ticket × 101 tickets). **Decided (D23):** the service checks
+  this under the lock, before writing anything, and returns a clear **422**. Seats are unchanged.
 
 ### 6.4 Cancellation
 
-- **A cancellation is a status change** from `confirmed` to `cancelled`, with `cancelled_at` set
-  (if accepted). The row stays, so history is kept.
-- **Once only, enforced by the update itself:** the update only matches a row whose status is still
-  `confirmed`. A second attempt matches nothing (section 7.2).
-- **Seats are restored exactly once:** seats are released only if the status update changed exactly
-  one row, inside the same transaction.
-- **Ownership** (`user_id` = the caller) is checked by the bookings service before any write.
-- **"Before the event starts" is checked against the locked event row**, inside the transaction, so
-  a cancellation can't commit for an event that has started or been moved into the past (§7.2).
+- **A cancellation is a status change** from `confirmed` to `cancelled`, with `cancelled_at` set from
+  the injected clock (D19). The row stays, so history is kept.
+- **Ownership** is checked twice: by the service before the transaction (`user_id` never changes, so
+  that read can't go stale), and again by the `user_id` condition in the cancel `UPDATE`.
+- **"Before the event starts" is checked after taking the event lock, against a fresh `now`** (D21),
+  so a cancellation can't succeed for an event that started, or was moved into the past, while the
+  request was waiting (§7.3).
+- **Once only:** the status is re-read under the event lock, and the `UPDATE` only matches a
+  `confirmed` row. A second attempt is rejected and restores nothing.
 - **Any rejected cancel changes nothing**, because the whole transaction rolls back.
 - **Cancelled bookings still block event deletion** (D11), because they're still rows that reference
   the event.
@@ -286,266 +290,368 @@ more than once (D20).
 
 ## 7. Concurrency: how the schema prevents overbooking
 
-### 7.1 Booking
+### 7.1 The pattern: lock the event, then read the clock, then validate, then write (D21)
 
-**The problem.** Two users each try to book the last 2 seats at the same moment. If the code reads
-`seats_available = 2`, checks `2 >= 2` in JavaScript and then writes `0`, both requests pass the
-check and 4 tickets are sold.
+Every booking and cancellation runs as one short transaction at PostgreSQL's default
+**Read Committed** isolation level, in this order:
 
-**The fix (D1): make the check and the change one statement.** Inside one transaction:
+1. **Lock the event row** with `SELECT ... FOR UPDATE`.
+2. **Read a fresh `now` from the injected clock**, *after* the lock is held.
+3. **Validate** in the service, against the locked row and that fresh `now`.
+4. **Write** with conditional updates, which double as a safety net.
+5. **Commit**, which releases the lock.
 
-```sql
--- Step 1: take the seats, only if there are enough and the event hasn't started.
-UPDATE events
-SET    seats_available = seats_available - $tickets,
-       updated_at      = $now
-WHERE  id = $event_id
-  AND  seats_available >= $tickets
-  AND  starts_at > $now;
--- Prisma: events.updateMany({ where: { id, seatsAvailable: { gte: tickets }, startsAt: { gt: now } },
---                            data:  { seatsAvailable: { decrement: tickets } } })
--- Returns the number of rows changed: 1 = seats taken, 0 = rejected.
+**Why the lock comes before the clock (aditya's point, 2026-12-12).** If `now` were captured before
+waiting for the lock, a transaction could wait while the event starts and then validate against a
+time that is already out of date. PostgreSQL's own `now()` has the same problem, because it returns
+the *transaction's start time*, not the current time. Both were reproduced on a scratch database
+(7.8): a cancel with its time taken before the lock, or from `now()`, committed after the event had
+started. With the time read after the lock, the same cancel was rejected.
 
--- Step 2 (only if 1 row changed): read the price. Our transaction now holds the event row's lock,
--- so nobody can change the price until we commit.
-SELECT ticket_price FROM events WHERE id = $event_id;
+**What this guarantees.** While the lock is held, nobody else can change the event (its start time,
+price or seats), so the validation result can't go stale before commit. The only gap left is the
+few milliseconds between reading the clock and committing, which no design can remove. aditya
+confirmed this is acceptable: the guarantee is that **validation happens after the lock is
+acquired**, not that the commit timestamp is exact.
 
--- Step 3: write the booking with the snapshot.
-INSERT INTO bookings (id, user_id, event_id, tickets, unit_price, total_price, status, booked_at)
-VALUES ($id, $user_id, $event_id, $tickets, $price, $price * $tickets, 'confirmed', $now);
+**Why `SELECT ... FOR UPDATE` replaces the earlier "conditional update first" design.** The earlier
+design took the lock with the conditional `UPDATE` itself, but that statement needs `now` as a
+parameter *before* it runs, so the time would always be captured before the lock. Locking with a
+separate read first is the only way to read the clock after the lock. Prisma has no `FOR UPDATE`
+in its query API, so this one statement is parameterised raw SQL (7.6).
 
-COMMIT;
-```
+**Keeping transactions short.** Only database statements run inside the transaction: no password
+hashing, no network calls, no logging I/O. Input validation (Zod) runs *before* the transaction, so
+invalid requests never take a lock.
 
-If step 1 changes 0 rows, the transaction rolls back and nothing has changed (the brief's "seats
-available must not change"). The service then reads the event once to report the right error: not
-found (404), already started, or not enough seats.
-
-**Why this works in PostgreSQL**, at its default *Read Committed* isolation level:
-
-1. `UPDATE` takes a **row lock** on the event before changing it.
-2. A second `UPDATE` on the same event **waits** for that lock.
-3. When the first transaction commits, PostgreSQL **re-checks the second update's `WHERE` clause
-   against the new row**. With 0 seats left, `seats_available >= 2` is now false, so the second
-   update changes 0 rows and that booking is rejected.
-
-So the database serialises bookings *per event* without any explicit locking code, and bookings for
-different events never wait on each other.
-
-**Second line of defence:** `CHECK (seats_available >= 0)`. If a future bug skipped the `WHERE`
-condition, the database would reject the update instead of going negative.
-
-**The time check is in the same statement.** `starts_at > $now` is part of the `WHERE` clause, so an
-admin moving the event's date at the same moment can't slip in between the check and the booking.
-`$now` comes from the application's injected clock (D19).
-
-### 7.2 Cancellation (revised, Proposed: awaiting approval)
-
-**Requirement (aditya):** a cancellation must not succeed if the event has started by the time the
-cancellation commits, including when an admin reschedules the event at the same moment.
-
-**Why the first draft wasn't safe.** It read the event's start time, then updated the booking. A
-plain read takes no lock, so an admin's reschedule could commit between the check and the commit.
-Even putting the start-time check into the booking update as a subquery
-(`... AND EXISTS (SELECT 1 FROM events WHERE starts_at > now())`) doesn't fix it: the subquery reads
-the event without locking it. This was reproduced on a scratch PostgreSQL 16 database (see 7.7):
-the reschedule committed first, then the cancellation committed for an event that had already
-started.
-
-**Proposed fix: lock the event row first, then change the booking.** One transaction:
+### 7.2 Booking
 
 ```sql
--- Step 0 (before the transaction, no lock needed): load the booking, return 404 if missing,
--- 403 if it isn't the caller's. tickets and event_id never change, so this read can't go stale.
+-- Before the transaction: Zod has checked tickets is an integer, 1 <= tickets <= 2,147,483,647,
+-- and the event id is a UUID.
 
 BEGIN;
 
--- Step 1: give the seats back, but only if the event hasn't started.
--- This takes the event row's lock and checks the start time atomically.
-UPDATE events
-SET    seats_available = seats_available + $tickets,
-       updated_at      = $now
-WHERE  id = $event_id
-  AND  starts_at > $now;
--- Prisma: events.updateMany({ where: { id, startsAt: { gt: now } },
---                            data:  { seatsAvailable: { increment: tickets } } })
--- 0 rows: event has started (or was moved into the past). ROLLBACK, reject the cancel.
+-- 1. Lock the event row. 0 rows: 404, event not found.
+SELECT id, starts_at, ticket_price, seats_available
+FROM   events
+WHERE  id = $event_id::uuid
+FOR UPDATE;
 
--- Step 2: flip the status, but only if it's still confirmed.
-UPDATE bookings
-SET    status       = 'cancelled',
-       cancelled_at = $now,
-       updated_at   = $now
-WHERE  id = $booking_id
-  AND  status = 'confirmed';
--- 0 rows: already cancelled. ROLLBACK, which also undoes step 1's seat increase.
+-- 2. now := clock.now()            (application, after the lock)
+-- 3. Service validates, in this order:
+--      now >= starts_at                          -> reject: event has started (D27)
+--      tickets > seats_available                 -> reject: not enough seats
+--      ticket_price * tickets > 9,999,999,999.99 -> reject: 422, total too large (D23)
+--    Any rejection: ROLLBACK. Nothing was written, so seats are unchanged.
+
+-- 4. Take the seats. The WHERE condition can't fail under the lock; it is a safety net.
+UPDATE events
+SET    seats_available = seats_available - $tickets
+WHERE  id = $event_id::uuid AND seats_available >= $tickets;
+-- Prisma: events.updateMany({ where: { id, seatsAvailable: { gte: tickets } },
+--                            data: { seatsAvailable: { decrement: tickets } } })  -> expect count 1
+
+-- 5. Record the booking with the price snapshot read under the lock.
+INSERT INTO bookings (id, user_id, event_id, tickets, unit_price, total_price, status, booked_at)
+VALUES ($id, $user_id, $event_id, $tickets, $ticket_price, $ticket_price * $tickets, 'confirmed', $now);
 
 COMMIT;
 ```
 
-**Why this is safe**, at PostgreSQL's default *Read Committed* level:
+- **Overbooking is impossible:** two bookings for the same event run one after the other, and the
+  second validates against the seats the first left behind (D1).
+- **The price snapshot is consistent:** `ticket_price` was read under the lock, so an admin's price
+  change can't land between reading the price and writing the booking.
+- **Defence in depth:** the conditional `UPDATE` and `CHECK (seats_available >= 0)` still refuse to
+  oversell if a future change ever skipped the lock or the validation.
+
+### 7.3 Cancellation
+
+```sql
+-- Before the transaction: load the booking by id (no lock).
+--   Not found              -> 404
+--   user_id != caller      -> reject, not the owner (403 or 404: Q-A2 in the architecture doc)
+-- user_id, event_id and tickets never change, so this read can't go stale.
+
+BEGIN;
+
+-- 1. Lock the event row first (same order as every other write path).
+SELECT id, starts_at FROM events WHERE id = $event_id::uuid FOR UPDATE;
+
+-- 2. Re-read the booking's status. Every write to a booking's status happens while holding its
+--    event's lock, so this read is current.
+SELECT status FROM bookings WHERE id = $booking_id::uuid;
+
+-- 3. now := clock.now()            (application, after the lock)
+-- 4. Service validates:
+--      status = 'cancelled'      -> reject: already cancelled
+--      now >= starts_at          -> reject: event has started (D27)
+--    Any rejection: ROLLBACK.
+
+-- 5. Cancel. The conditions can't fail under the lock; they are a safety net, and the user_id
+--    condition repeats the ownership check inside the transaction.
+UPDATE bookings
+SET    status = 'cancelled', cancelled_at = $now
+WHERE  id = $booking_id::uuid AND status = 'confirmed' AND user_id = $caller_id::uuid;
+-- expect count 1
+
+-- 6. Return the seats.
+UPDATE events SET seats_available = seats_available + $tickets WHERE id = $event_id::uuid;
+
+COMMIT;
+```
 
 | Race | What happens |
 |---|---|
-| Admin reschedule commits first | Step 1 waits for the admin's row lock, then PostgreSQL re-checks `starts_at > $now` against the *new* start time. It fails, 0 rows, the cancel is rejected and nothing changes. |
-| Cancel takes the lock first | The admin's update waits until the cancel commits. The cancel was valid at the moment it committed, because nobody could change the start time while it held the lock. The reschedule then applies. |
-| Two cancels of the same booking | The second waits on the event lock at step 1. After the first commits, the second's step 1 succeeds (seats +n), but step 2 finds `cancelled`, changes 0 rows, and the rollback removes the extra seats. Seats are restored exactly once (D2). |
-| Cancel vs event delete | The delete waits on the event lock. After the cancel commits, the delete still fails on `RESTRICT`, because the cancelled booking still references the event (D11). |
+| Admin reschedules into the past while the cancel waits for the lock | The cancel gets the lock after the reschedule commits, reads the new start time and a fresh `now`, and is rejected. |
+| The event's start time passes while the cancel waits for the lock | The fresh `now` is read after the wait, so the cancel is rejected (verified in 7.8). |
+| Two cancels of the same booking | The second waits on the event lock, then re-reads the status, sees `cancelled` and is rejected. Seats come back once (D2). |
+| Cancel vs event delete | The delete waits for the lock, then still fails on `RESTRICT`, because the cancelled booking still references the event (D11). |
 
-**Why seats first and status second?** The start-time check must happen under the event lock, and
-the event lock must be taken before the booking lock so every operation locks in the same order
-(7.5). Releasing seats in step 1 is what takes that lock, with no raw SQL. A rejected second step
-just rolls it back.
-
-**Locking implications:**
-
-- **Cancellations now lock the event row**, like bookings already do. So bookings, cancellations,
-  add-seats, admin edits and deletes for the *same* event run one after another. Operations on
-  *different* events never wait on each other.
-- **The lock is held for two short statements** and the commit. No network calls, password hashing
-  or other slow work happens inside the transaction, so waits are milliseconds.
-- **No explicit `SELECT ... FOR UPDATE`, no raw SQL, no higher isolation level, no retry loop.** The
-  locking comes from the conditional `UPDATE`, which Prisma's `updateMany` supports.
-- **Edge of the clock:** "now" is the injected clock's value when the transaction starts (D19). An
-  event whose start falls in the few milliseconds between that value and the commit would still be
-  cancellable. Nothing can be done about that with any clock, and the lock guarantees the *start
-  time* can't change underneath us. This is the precise meaning of "has started by the time the
-  cancellation commits" in this design.
-
-**Alternatives considered:**
-
-| Option | Verdict |
-|---|---|
-| `SELECT ... FOR UPDATE` on the event, check in the service, then the two updates | Correct and reads clearly, but needs raw SQL in Prisma and three statements instead of two. |
-| `SERIALIZABLE` transaction with retry on serialization failure | Correct, but adds retry logic and is harder to test and explain. |
-| Start-time check as a subquery in the booking update | **Not safe** (reproduced in 7.7). |
-
-### 7.3 Add seats
+### 7.4 Add seats
 
 ```sql
-UPDATE events SET seats_available = seats_available + $seats WHERE id = $event_id;
+BEGIN;
+SELECT id, seats_available FROM events WHERE id = $event_id::uuid FOR UPDATE;   -- 0 rows: 404
+SELECT COALESCE(SUM(tickets), 0) FROM bookings
+WHERE  event_id = $event_id::uuid AND status = 'confirmed';
+-- Service: seats_available + confirmed_tickets + $seats > 2,147,483,647 -> reject (DB-Q16)
+UPDATE events SET seats_available = seats_available + $seats WHERE id = $event_id::uuid;
+COMMIT;
 ```
 
-One atomic statement, so it can run alongside bookings without losing either change.
+### 7.5 Integer overflow on seats
 
-### 7.4 Event deletion racing a booking
+`seats_available` is a PostgreSQL `integer` (maximum 2,147,483,647). Going past it raises
+`integer out of range` (SQLSTATE `22003`, reproduced in 7.8). Three places could push it up:
 
-- The booking insert's foreign key check takes a share lock on the event row. A delete needs an
-  exclusive lock. So one waits for the other.
-- If the booking commits first, the delete then fails with the `RESTRICT` violation (409, D11).
-- If the delete commits first, the booking's seat update matches 0 rows and the booking fails as
-  "event not found" (404).
+| Path | How overflow is prevented |
+|---|---|
+| Create event | Zod limits the initial seats to `0 ..= 2,147,483,647`. |
+| Add seats | Zod limits the input to `1 ..= 2,147,483,647`. Under the lock, the service also rejects the request if `seats_available + confirmed tickets + seats` would exceed the maximum (recommended option for DB-Q16, see below). |
+| Cancel (restore seats) | Can't overflow if the add-seats rule holds. |
 
-Either way there is never a booking for a deleted event.
+**Why the add-seats check counts confirmed tickets.** Booking and cancelling only move tickets
+between "available" and "confirmed", so `seats_available + confirmed tickets` (the event's
+*inventory*) never changes except through create and add-seats. If add-seats keeps the inventory
+within the integer range, restoring seats on cancel can never overflow. Checking only
+`seats_available + seats` isn't enough: book 1,000 seats, add seats up to the maximum, then cancel the
+booking, and the restore overflows. The sum is cheap thanks to `bookings_event_id_idx`, and it is
+consistent because the event lock blocks bookings and cancellations for that event while it runs.
 
-### 7.5 Lock order and deadlocks
+**Module boundary cost.** Seats belong to `events`, but confirmed tickets belong to `bookings`. The
+sum can't be read by the events repository without breaking the rule that a module never reads
+another module's tables. Under option (a) of DB-Q16 the events service would receive a small
+`ConfirmedTicketsCounter` interface in its constructor, defined by `events` and implemented by
+`bookings`, wired in the composition root. That avoids an import cycle, but it is a dependency
+between the modules, which D11 deliberately avoided for deletion. That trade-off is why DB-Q16 is
+still open.
 
-Every write path takes the **event row lock first**:
+If the invariant is ever broken by a bug, the database still refuses the overflow (`22003`) and the
+transaction rolls back. That surfaces as a logged 500, not as silent corruption.
+
+### 7.6 Raw SQL with Prisma (parameterised), and `updated_at`
+
+**Raw SQL is used only for the locking reads** (`SELECT ... FOR UPDATE`) and the inventory sum,
+because Prisma's query API has no row-locking option. Everything that *writes* goes through the
+normal Prisma client.
+
+Rules for every raw query:
+
+- **Only Prisma's tagged-template form**, `tx.$queryRaw\`... WHERE id = ${eventId}::uuid FOR UPDATE\``.
+  Values in `${}` are sent as bind parameters, never pasted into the SQL text, so they can't inject SQL.
+- **Never `$queryRawUnsafe` / `$executeRawUnsafe`**, and never `Prisma.raw()` or string
+  concatenation with request data.
+- **Run inside the interactive transaction** (`tx`, not the global client), or the lock is released
+  immediately.
+- **Use database names** (`events`, `seats_available`), because raw SQL bypasses Prisma's `@map`.
+- **Cast UUID parameters** (`${id}::uuid`). Prisma sends parameters with their JavaScript type, and
+  PostgreSQL won't compare `uuid` with `text` implicitly.
+- **Map results in the repository** into the same domain types the rest of the code uses (`Decimal`
+  for money, `Date` for timestamps). The exact types Prisma returns from raw queries will be pinned
+  by repository integration tests.
+
+**`updated_at`.** Prisma's `@updatedAt` is filled in by the Prisma client on its own `update` and
+`updateMany` calls. Raw SQL bypasses it. Because raw SQL here only *reads*, every write still goes
+through the Prisma client, so `updated_at` stays maintained. If a raw `UPDATE` is ever added, it must
+set `updated_at` explicitly. An integration test checks that booking, cancelling and add-seats change
+`events.updated_at` and `bookings.updated_at`.
+
+**Business time vs. technical time.** `booked_at`, `cancelled_at` and every "has the event started?"
+check use the **injected clock** (D19). `created_at` and `updated_at` are technical metadata, set by
+the database default and by Prisma. They are never used in business rules, so they don't need the
+injected clock.
+
+### 7.7 Lock order, deadlocks and timeouts
+
+Every write path that touches an event takes the **event row lock first**:
 
 | Operation | Locks, in order |
 |---|---|
-| Book | event row (conditional decrement), then inserts a new booking row |
-| Cancel | event row (conditional increment), then the booking row (conditional status update) |
-| Add seats | event row |
-| Update event (`PUT`) | event row |
-| Delete event | event row, then a `KEY SHARE` check on referencing bookings for `RESTRICT` |
+| Book | event row (`FOR UPDATE`), then inserts a new booking |
+| Cancel | event row (`FOR UPDATE`), then the booking row (`UPDATE`) |
+| Add seats | event row (`FOR UPDATE`) |
+| Update event (`PUT`) | event row (`UPDATE`) |
+| Delete event | event row (`DELETE`), then a `KEY SHARE` check on referencing bookings for `RESTRICT` |
 
-Because no transaction holds a booking lock while waiting for an event lock, these operations are
-not expected to deadlock each other. The delete's `KEY SHARE` check doesn't conflict with the lock a
-cancel takes on a booking (a status change isn't a key change). This is reasoning about PostgreSQL's
-lock modes, backed by the scratch-database runs in 7.7, and will be re-proven by integration tests.
+No transaction holds a booking lock while waiting for an event lock, so these operations aren't
+expected to deadlock each other. Operations on *different* events never wait on each other.
 
-### 7.6 Mapping database errors to API errors
+**Locking implications.** All writes to one event, from any user, run one at a time. That is the
+point: it is what makes the checks reliable. The cost is small because each transaction is a few
+short statements.
 
-The repository layer translates Prisma errors using the **constraint name**, so the mapping is
-precise and doesn't rely on parsing messages:
+**Lock wait limit (DB-Q17).** If something holds an event lock for too long, waiting requests
+should fail cleanly rather than hang. Prisma's interactive transactions have a `timeout` (default
+5 seconds) after which the transaction is rolled back. Options are in DB-Q17.
 
-| Database error | Prisma code | Constraint | API response |
+### 7.8 Verification so far (scratch PostgreSQL 16)
+
+Checked outside the repo, with plain SQL and concurrent `psql` sessions using `pg_sleep` to force
+overlap. `clock_timestamp()` stood in for the injected clock. This is not the project's test suite,
+but it backs the claims above.
+
+| Scenario | Result |
+|---|---|
+| Two concurrent bookings of 2 tickets with 2 seats left | One succeeded, one rejected; seats = 0 |
+| Reschedule into the past commits while a cancel waits | Cancel rejected; seats and status unchanged |
+| Cancel holds the lock, reschedule arrives | Reschedule waited, then applied after the cancel committed |
+| Two concurrent cancels of one booking | One succeeded, one rejected; seats restored once |
+| Delete event during a cancel | Delete failed on `bookings_event_id_fkey` after the cancel committed |
+| Start-time check as an `EXISTS` subquery (no lock) | **Unsafe:** cancel committed for an event already moved into the past |
+| **Event starts while a cancel waits for the lock; time read after the lock** | **Cancel rejected** |
+| Same, with the time captured before waiting for the lock | **Unsafe:** cancel committed after the event started |
+| Same, with PostgreSQL `now()` (transaction start time) | **Unsafe:** cancel committed after the event started |
+| CHECK constraints | Wrong total, `cancelled` without `cancelled_at`, negative seats: all rejected. ₹199,999,999.98 fits in `DECIMAL(12,2)` |
+| Overflow | `integer` past 2,147,483,647 and a total past `DECIMAL(12,2)` both raise SQLSTATE `22003` |
+| `ON DELETE RESTRICT` with only a cancelled booking | Delete rejected |
+
+### 7.9 Mapping database errors to API errors
+
+The repository layer translates Prisma errors using the **constraint name** or SQLSTATE, so the
+mapping is precise and doesn't rely on parsing messages:
+
+| Database error | Prisma code | Constraint / SQLSTATE | API response |
 |---|---|---|---|
 | Unique violation | `P2002` | `events_code_key` | 409, duplicate event code |
 | Unique violation | `P2002` | `users_email_key` | 409, email already registered |
 | Foreign key violation on delete | `P2003` | `bookings_event_id_fkey` | 409, event has bookings (D11) |
-| CHECK violation | (raw database error) | any `*_non_negative`, `*_positive`, `*_matches` | 500 and logged. The service should have prevented it, so this means a bug. |
+| Transaction timed out | `P2028` | | See DB-Q17 |
+| CHECK violation or overflow | raw database error | `*_non_negative`, `*_positive`, `*_matches`, `22003` | 500 and logged. Validation should have prevented it, so this means a bug. |
 
-The exact Prisma codes and error shapes for `RESTRICT` deletes and CHECK violations are **to be
-verified with integration tests** when the schema is implemented. They are listed from Prisma's
-documented behaviour, not yet tested here.
-
-### 7.7 Verification so far, and how this will be tested
-
-**Checked on a scratch PostgreSQL 16 database** (outside the repo, plain SQL, two concurrent
-`psql` sessions with `pg_sleep` to force overlap). This is not the project's test suite, but it
-backs the claims above:
-
-| Scenario | Result |
-|---|---|
-| Two concurrent bookings of 2 tickets with 2 seats left | One succeeded, one rejected; seats = 0, 2 bookings total (one pre-existing) |
-| Reschedule into the past commits while a cancel is waiting | Cancel rejected; seats and status unchanged |
-| Cancel holds the lock, reschedule arrives | Reschedule waited about 0.7s, then applied after the cancel committed |
-| Two concurrent cancels of one booking | One succeeded, one rejected; seats restored once (10 → 12 for 2 tickets) |
-| Delete event during a cancel | Delete failed on `bookings_event_id_fkey` after the cancel committed |
-| Unsafe variant: start-time check as an `EXISTS` subquery | **Cancel committed for an event that had already been moved into the past** |
-| CHECK constraints | `total_price ≠ unit_price × tickets`, `cancelled` without `cancelled_at`, and negative seats were all rejected; a total of ₹199,999,999.98 fit in `DECIMAL(12,2)` |
-| `ON DELETE RESTRICT` with only a cancelled booking | Delete rejected |
-
-**In the project's test suite:**
-
-- **Integration tests against the real test database**, because only a real PostgreSQL shows row
-  locking: fire N booking requests in parallel at an event with fewer than N seats, then assert
-  exactly the right number of bookings exist and `seats_available` is correct and never negative.
-  The same for parallel cancels of one booking, and for a cancel racing a reschedule.
-- **Constraint tests:** insert invalid rows directly through Prisma and assert the database rejects
-  them, which proves the CHECK constraints exist in the migration.
+The Prisma codes and error shapes are taken from Prisma's documentation and **haven't been tested
+yet**. Repository integration tests will pin each one.
 
 ---
 
-## 8. Conventions (Proposed)
+## 8. Timestamps and time zones
+
+- **Every timestamp column is `timestamptz`**, declared as `@db.Timestamptz(3)` in Prisma. Prisma's
+  default `DateTime` maps to `timestamp(3)` *without* time zone, which would store wall-clock times
+  with no zone and make "has it started?" depend on server settings.
+- **`timestamptz` stores an absolute instant.** Comparisons such as `starts_at > now` don't depend
+  on the database session's time zone or the Node process's `TZ`.
+- **Millisecond precision everywhere:** `timestamptz(3)` matches JavaScript `Date`, so a value
+  written and read back compares equal.
+- **The API speaks ISO 8601 with an offset.** Responses use UTC (`2026-12-25T13:30:00.000Z`).
+  Requests that create or update an event must include an offset (`Z` or `+05:30`). Zod rejects
+  a time without one, because `2026-12-25T19:00` alone is ambiguous.
+- **The frontend converts for display.** It shows times in the browser's local zone (IST for most
+  users) and converts the admin form's local date and time to an instant with an offset before
+  sending it.
+- **The boundary is exact (D27):** an event has started when `now >= starts_at`. At exactly
+  `starts_at`, booking and cancellation are both rejected.
+
+---
+
+## 9. Conventions
 
 - **Table and column names are `snake_case` in PostgreSQL** (`seats_available`), mapped to
   `camelCase` in Prisma and TypeScript (`seatsAvailable`) with `@map` and `@@map`. Tables are plural.
-- **Timestamps are `timestamptz`.** Worth knowing: Prisma's default `DateTime` maps to
-  `timestamp(3)` *without* time zone. Every timestamp column must be declared `@db.Timestamptz(3)`
-  explicitly.
-- **IDs are native `uuid` columns** (`@db.Uuid`), not text.
-- **Money is `@db.Decimal(10, 2)`** (D13).
-- **Constraint names are explicit** and follow `table_column_kind`, so error mapping (7.6) can use them.
+- **IDs are native `uuid` columns** (`@db.Uuid`) generated by Prisma (`@default(uuid())`, D19).
+- **Money is `@db.Decimal(10, 2)`**, except `bookings.total_price`, which is `@db.Decimal(12, 2)` (D13, D14).
+- **Enums are PostgreSQL enums with lowercase values** (D24).
+- **Constraint names are explicit** and follow `table_column_kind`, so error mapping (7.9) can use them.
 - **CHECK constraints** are added by editing the SQL of the Prisma Migrate migration, because
-  Prisma's schema language can't declare them.
+  Prisma's schema language can't declare them. A test proves each one exists.
+- **Normalisation happens in the service layer (D22)**, through one shared function per field, used
+  on every path that writes or looks up the value:
+
+| Field | Rule | Used in |
+|---|---|---|
+| Email | trim, then lowercase | register (before the duplicate check and insert), login (before lookup) |
+| Event code | trim, then uppercase | create event, update event (before the duplicate check and write) |
 
 ---
 
-## 9. Requirement → schema traceability
+## 10. Requirement → schema traceability
 
-| Business rule (brief) | Enforced by the database | Enforced by the service |
+| Business rule | Enforced by the database | Enforced by the service |
 |---|---|---|
-| Unique event code | `events_code_key` | Normalises case (D18), maps the unique violation to 409 |
+| Unique event code | `events_code_key` | Normalises (D22), maps the unique violation to 409 |
+| Unique email | `users_email_key` | Normalises (D22), maps the unique violation to 409 |
 | Inventory changes only via book, cancel, add-seats | — | Update schema and repository don't accept `seats_available` (D16) |
 | Tickets ≥ 1, whole number | `bookings_tickets_positive`, `integer` type | Zod validation (400) |
-| Tickets ≤ seats available, seats unchanged on failure | Conditional update + `events_seats_available_non_negative` | Error message chosen after a 0-row result |
-| No booking past events | `starts_at > $now` in the conditional update | Same rule, reported as a clear error |
-| Booking record contents | `NOT NULL` columns, FKs, enum | Builds the record |
-| Total = price at booking × tickets | Stored snapshot, `bookings_total_price_matches` (D15) | `Decimal` arithmetic |
-| Cancel: owner only | — | Service check against `user_id` |
-| Cancel: before event starts | `starts_at > $now` in the conditional seat update, under the event lock | Reports the error after a 0-row result |
-| Cancel: returns tickets, not twice | Conditional seat increment and conditional status update in one transaction | Rolls back unless both changed exactly one row |
+| Tickets ≤ seats available, seats unchanged on failure | Conditional update + `events_seats_available_non_negative` | Validates under the event lock |
+| No booking once the event has started | — | `now >= starts_at` under the event lock, with a fresh `now` (D21, D27) |
+| Total too large | `DECIMAL(12,2)` overflow (`22003`) | Rejects first with 422, seats unchanged (D23) |
+| Booking record contents | `NOT NULL` columns, FKs, enums | Builds the record |
+| Total = price at booking × tickets | `bookings_total_price_matches` (D15) | `Decimal` arithmetic on the locked price |
+| Cancel: owner only | `user_id` condition in the cancel `UPDATE` | Checks `user_id` before the transaction |
+| Cancel: before the event starts | — | `now >= starts_at` under the event lock, with a fresh `now` (D21, D27) |
+| Cancel: returns tickets, not twice | Conditional status update | Re-reads status under the event lock |
+| Seats never overflow | `integer` range (`22003`) | Zod bounds, inventory check on add-seats (DB-Q16) |
 | Event with bookings can't be deleted | `bookings_event_id_fkey` `RESTRICT` (D11) | Maps the error to 409 |
 
 ---
 
-## 10. Open questions for this design
+## 11. Planned database integration tests
 
-Answered questions from the previous draft: DB-Q1 (D14), DB-Q2 (D15), DB-Q3 (D17), DB-Q4 (D18),
-DB-Q5 (D20), DB-Q8 (D19), DB-Q9 (D19), DB-Q10 (replaced by the §7.2 proposal), Q-D3 (D20),
-Q-D4 (D19), Q-E5 (D16), Q-B3 (D20).
+These run against the real PostgreSQL test database, because only a real database shows locking,
+constraints and time-zone behaviour. Concurrency tests drive two transactions at once by holding a
+lock in the test and controlling the injected clock, so they're deterministic, not timing-based.
+The concrete acceptance criteria for each are aditya's to confirm.
+
+| # | Scenario | Expected |
+|---|---|---|
+| IT-1 | N parallel bookings for an event with fewer than N seats | Exactly as many succeed as seats allow; seats end at 0 or above; booking count matches |
+| IT-2 | Two parallel cancels of one booking | One succeeds, one is rejected; seats restored once |
+| IT-3 | **Cancel waits for the event lock while the event starts.** The test holds the lock, the clock reads before `starts_at`, the cancel starts and blocks, the test moves the clock to `starts_at`, then releases the lock | Cancel rejected; booking still `confirmed`; seats unchanged. This test fails if the clock is read before the lock. |
+| IT-4 | **Booking waits for the event lock while the event starts** (same set-up as IT-3) | Booking rejected; seats unchanged; no booking row |
+| IT-5 | Admin reschedules into the past while a cancel waits | Cancel rejected |
+| IT-6 | Booking or cancel at exactly `starts_at` | Rejected (D27) |
+| IT-7 | Delete an event with only a cancelled booking | 409; event and booking still exist |
+| IT-8 | Delete an event while a booking for it is in progress | Either the booking fails as not found, or the delete fails with 409. Never a booking for a missing event |
+| IT-9 | Booking whose total exceeds `DECIMAL(12,2)` | 422; seats unchanged; no booking row |
+| IT-10 | Add seats that would push inventory past 2,147,483,647 | Rejected; seats unchanged (pending DB-Q16) |
+| IT-11 | Cancel someone else's booking | Rejected; status and seats unchanged |
+| IT-12 | Event created with a `+05:30` start time | Read back as the same instant in UTC; a time with no offset is rejected |
+| IT-13 | Malicious strings as ids (e.g. `'1; DROP TABLE events'`) | Rejected as invalid ids or not found; tables untouched |
+| IT-14 | Book, cancel, add-seats | `updated_at` changes on the rows written |
+| IT-15 | Register `"  Alice@Example.COM "`, then log in as `alice@example.com`; register `ALICE@example.com` again | Login works; the duplicate is 409 |
+| IT-16 | Create event `" conf-26 "`, then create or update another event to `CONF-26` | Stored as `CONF-26`; the duplicate is 409 on both create and update |
+| IT-17 | Each CHECK and FK constraint, by writing an invalid row directly | Database rejects it (proves the migration contains it) |
+| IT-18 | `PUT /api/events/:id` with a `seatsAvailable` field | Rejected or ignored per Q-E7; seats unchanged |
+| IT-19 | A request waiting past the transaction timeout | Clean error per DB-Q17; nothing changed |
+
+---
+
+## 12. Open questions for this design
+
+Answered since the last draft: DB-Q11 and DB-Q14 (D22), DB-Q12 (D23), DB-Q6 and DB-Q7 (D24),
+DB-Q15 (D25), Q-D5 (D26), Q-B2 (D27), DB-Q13 (superseded by D21).
+
+Two database decisions genuinely remain. Everything else in this document is decided.
 
 | # | Question | Options | Recommendation |
 |---|---|---|---|
-| **DB-Q13** | **Approve the revised cancellation transaction (§7.2)?** | (a) seat increment under the event lock first, then status update (b) `SELECT ... FOR UPDATE` with raw SQL (c) `SERIALIZABLE` with retry | (a) |
-| **DB-Q11** | Which case for event codes, and trim whitespace? | (a) uppercase and trimmed (`" conf-26 "` → `"CONF-26"`) (b) lowercase and trimmed | (a): codes read as identifiers. Trimming applies to emails too. |
-| **DB-Q14** | Where does normalisation happen? | (a) in the service (a business rule, unit-testable) (b) as a Zod transform in validation | (a) |
-| **DB-Q12** | A total over ₹9,999,999,999.99 | (a) service rejects it first with a clear 422 (b) let the database reject it (500) | (a): cheap check, clear error |
-| **DB-Q6** | Enforce categories with a PostgreSQL enum or a CHECK on text? | (a) Prisma enum → PostgreSQL enum (b) `text` + CHECK | (a) |
-| **DB-Q7** | Enum values lowercase (`confirmed`, `concert`) in DB and API? | (a) lowercase everywhere (b) uppercase in DB, mapped in the API | (a) |
-| **DB-Q15** | Keep the composite `events(category, starts_at)` index? | (a) keep (b) drop, `starts_at` alone is enough at this size | (b), add it later if needed |
-| **Q-D5** | Does registration collect a name? | yes / no | Your call. Decides whether `users.name` exists. |
-| **Q-B2** | At exactly `starts_at`, has the event started? | (a) yes: `starts_at <= now` counts as started (b) no | (a). The SQL above uses `starts_at > $now` for "not started". |
+| **DB-Q16** | How to stop seat counts overflowing `integer` | (a) add-seats checks `seats_available + confirmed tickets + seats <= 2,147,483,647` under the lock, via an injected `ConfirmedTicketsCounter` (7.5) (b) make `seats_available` a `bigint` and bound each input to the `integer` range with Zod, so overflow would need billions of add-seats calls; Prisma returns `bigint` as JavaScript `BigInt`, which the repository must convert for JSON (c) a business maximum on seats per event, a new business rule | (a): exact and provable, at the cost of one injected interface between `bookings` and `events`. Choose (b) if you'd rather keep the modules fully independent. |
+| **DB-Q17** | What happens when a request waits too long for an event lock | (a) Prisma transaction `timeout` of 5 s (the default), mapped to **503** "busy, try again" (b) also `SET LOCAL lock_timeout` (e.g. 3 s), so the lock wait fails first with its own error (c) no limit | (a): one setting, no raw SQL |
+
+Small items with a proposed default, not blocking:
+
+- **Name rules (D26):** required, trimmed, non-empty, maximum length to be set in the Zod schema.
+  Proposed: 100 characters.
+- **Lock mode:** `FOR UPDATE` is used rather than the weaker `FOR NO KEY UPDATE`. Both work here.
+  `FOR UPDATE` is the familiar one and easier to explain.
