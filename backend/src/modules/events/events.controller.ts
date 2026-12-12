@@ -27,9 +27,7 @@ export function toEventResponse(event: Event) {
 
 /** Drops filters that weren't given, so optional properties stay absent (exactOptionalPropertyTypes). */
 function compact(search: Record<string, unknown>): EventSearch {
-  return Object.fromEntries(
-    Object.entries(search).filter(([, v]) => v !== undefined),
-  );
+  return Object.fromEntries(Object.entries(search).filter(([, v]) => v !== undefined));
 }
 
 export class EventsController {
