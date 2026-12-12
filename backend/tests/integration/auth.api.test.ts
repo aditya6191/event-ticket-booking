@@ -49,6 +49,19 @@ describe('POST /api/auth/register', () => {
     expect(await testPrisma().user.count()).toBe(0);
   });
 
+  it('A6b: accepts a password of exactly 72 UTF-8 bytes and logs in with it', async () => {
+    const app = buildTestApp();
+    const password = 'é'.repeat(36); // 36 characters, 72 bytes: the most bcrypt can use.
+
+    const registered = await request(app)
+      .post('/api/auth/register')
+      .send({ ...alice, password });
+    const login = await request(app).post('/api/auth/login').send({ email: alice.email, password });
+
+    expect(registered.status).toBe(201);
+    expect(login.status).toBe(200);
+  });
+
   it('A7: rejects the same email in another case with 409 (IT-15)', async () => {
     const app = buildTestApp();
     await request(app)
@@ -85,6 +98,22 @@ describe('POST /api/auth/login', () => {
     const res = await request(app)
       .post('/api/auth/login')
       .send({ email: alice.email, password: 'wrong password' });
+
+    expect(res.status).toBe(401);
+    expect(res.body.error.code).toBe('INVALID_CREDENTIALS');
+  });
+
+  it('A4b: rejects a login password over 72 bytes even when its first 72 bytes match', async () => {
+    const app = buildTestApp();
+    const password = 'é'.repeat(36);
+    await request(app)
+      .post('/api/auth/register')
+      .send({ ...alice, password });
+
+    // bcrypt would only compare the first 72 bytes, so without a check this would log in.
+    const res = await request(app)
+      .post('/api/auth/login')
+      .send({ email: alice.email, password: password + 'anything' });
 
     expect(res.status).toBe(401);
     expect(res.body.error.code).toBe('INVALID_CREDENTIALS');
