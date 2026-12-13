@@ -65,6 +65,7 @@ Decisions made by aditya after the first review (2026-12-12). Each links to the 
 | D38 | **Deadline mode (aditya, 2026-12-13):** the remaining open API questions (Q-A1, Q-A2, Q-E1 to Q-E8, Q-B4, Q-B6, Q-B7, Q-U2a to Q-U8, Q-D7) were settled with recommended defaults so implementation could continue without waiting. Each slice's spec in `docs/specs/` records the answer used; any can be overridden. | §12, [specs](specs/) |
 | D39 | **Final review fixes (aditya, 2026-12-13):** passwords are limited to 72 UTF-8 bytes at registration *and* login, with the same check in the frontend; `%`, `_` and `\` in search are literal characters; a body over 100 kB answers 413 `PAYLOAD_TOO_LARGE`; `npm ci` works before `.env` exists; LF line endings everywhere (`.gitattributes`). Production hardening, deployment and extra admin features are listed as limitations, not built. | §9.1, §6.3, §13 |
 | D40 | **Deployment (aditya, 2026-12-13):** one free Render web service in which Express also serves the built React app (`STATIC_DIR`), plus a free Neon PostgreSQL. One origin, so still no CORS; no new library (`express.static`). Migrations and the idempotent seed run at start, because free services have no pre-deploy step. | [deployment](deployment.md) |
+| D41 | **As deployed (aditya, 2026-12-13):** the frontend runs as a separate Render static site that rewrites `/api/*` to the API service (Render proxies it) and `/*` to `index.html`. Still one origin from the browser's view, so no CORS and no code change; the single-service option of D40 remains supported. | [deployment](deployment.md) |
 
 ---
 
@@ -787,7 +788,8 @@ Deliberately left out of this version (D39). None affects the rules in the brief
 - Registration answers 409 for an email that exists, so it reveals which emails are registered. Login
   doesn't, but its timing differs slightly for an unknown email.
 - `.env.example` holds a placeholder `JWT_SECRET` and admin password for local use. A real deployment
-  must set its own.
+  must set its own. The live demo deliberately publishes its demo admin login in the README
+  (aditya's choice, so evaluators can log in); it guards demo data only.
 - `npm audit` reports advisories in `effect`, a dependency of the Prisma **CLI** (development only,
   not in the running app). Prisma is not downgraded to silence it.
 

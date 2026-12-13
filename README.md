@@ -10,9 +10,12 @@ and admin screens to create, edit and delete events and add seats. Overbooking i
 locking the event row, validating, then writing, all in one short transaction, backed by database
 CHECK constraints.
 
-**Live demo:** https://event-ticket-booking-6tev.onrender.com (free hosting: the first visit after
-15 minutes idle takes about a minute while the service wakes up). Register an account to book
-tickets. How it is deployed: [docs/deployment.md](docs/deployment.md).
+**Live demo:** https://event-ticket-booking-frontend-1chd.onrender.com (API:
+https://event-ticket-booking-6tev.onrender.com/api/health). Free hosting: the first visit after 15
+minutes idle takes about a minute while the API wakes up. How it is deployed: [docs/deployment.md](docs/deployment.md).
+
+**Demo admin** (demo data only): `admin@example.com` / `admin12345`. Or register your own account
+to book tickets as a regular user.
 
 ![Upcoming events](docs/screenshots/events.png)
 
