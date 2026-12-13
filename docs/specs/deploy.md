@@ -24,3 +24,10 @@
 | D4 | `GET /api/does-not-exist` | 404 JSON `NOT_FOUND`, never `index.html` |
 | D5 | No `STATIC_DIR` | `GET /` is the JSON 404, as before |
 | D6 | Config with `STATIC_DIR` set / unset | `staticDir` is that path / `undefined` |
+
+## Production safety (added 2026-12-13)
+
+| # | Given | Expect |
+|---|---|---|
+| C8 | `NODE_ENV=production` and a `DATABASE_URL` whose database name ends in `_test` | The app refuses to start (`ConfigError` naming production), so tests' database is never used in production |
+| C9 | `NODE_ENV=production` and a Neon URL (`.../neondb?sslmode=require`) | Accepted |

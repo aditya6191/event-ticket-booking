@@ -48,8 +48,20 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     STATIC_DIR: staticDir,
   } = parsed.data;
   if (nodeEnv === 'test') assertTestDatabase(databaseUrl);
+  if (nodeEnv === 'production') assertNotTestDatabase(databaseUrl);
 
   return { nodeEnv, port, databaseUrl, jwtSecret, bcryptCost, staticDir };
+}
+
+function databaseNameOf(databaseUrl: string): string {
+  return URL.canParse(databaseUrl) ? new URL(databaseUrl).pathname.slice(1) : '';
+}
+
+/** The test suite wipes *_test databases, so production must never point at one (deploy spec C8). */
+function assertNotTestDatabase(databaseUrl: string): void {
+  if (databaseNameOf(databaseUrl).endsWith('_test')) {
+    throw new ConfigError('NODE_ENV is production, so DATABASE_URL must not be a *_test database.');
+  }
 }
 
 /**
@@ -57,7 +69,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
  * (development workflow §3.3).
  */
 function assertTestDatabase(databaseUrl: string): void {
-  const databaseName = URL.canParse(databaseUrl) ? new URL(databaseUrl).pathname.slice(1) : '';
+  const databaseName = databaseNameOf(databaseUrl);
   if (!databaseName.endsWith('_test')) {
     throw new ConfigError(
       `NODE_ENV is test, so DATABASE_URL must point at a database whose name ends in _test (got "${databaseName}").`,
