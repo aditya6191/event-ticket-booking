@@ -57,6 +57,24 @@ describe('loadConfig', () => {
     expectConfigError({ ...validEnv, NODE_ENV: 'test' }, '_test');
   });
 
+  it('C8: refuses a test database when NODE_ENV is production', () => {
+    expectConfigError(
+      {
+        ...validEnv,
+        NODE_ENV: 'production',
+        DATABASE_URL: 'postgresql://u:p@db.example.com/ticketing_test?sslmode=require',
+      },
+      'production',
+    );
+  });
+
+  it('C9: accepts a non-test database when NODE_ENV is production', () => {
+    const url = 'postgresql://u:p@ep-example.ap-southeast-1.aws.neon.tech/neondb?sslmode=require';
+    expect(loadConfig({ ...validEnv, NODE_ENV: 'production', DATABASE_URL: url }).databaseUrl).toBe(
+      url,
+    );
+  });
+
   it('C6: accepts a database whose name ends in _test when NODE_ENV is test', () => {
     const databaseUrl = 'postgresql://ticketing:ticketing@localhost:5433/ticketing_test';
     expect(loadConfig({ ...validEnv, NODE_ENV: 'test', DATABASE_URL: databaseUrl })).toMatchObject({
