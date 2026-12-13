@@ -788,7 +788,8 @@ Deliberately left out of this version (D39). None affects the rules in the brief
 - Registration answers 409 for an email that exists, so it reveals which emails are registered. Login
   doesn't, but its timing differs slightly for an unknown email.
 - `.env.example` holds a placeholder `JWT_SECRET` and admin password for local use. A real deployment
-  must set its own.
+  must set its own. The live demo deliberately publishes its demo admin login in the README
+  (aditya's choice, so evaluators can log in); it guards demo data only.
 - `npm audit` reports advisories in `effect`, a dependency of the Prisma **CLI** (development only,
   not in the running app). Prisma is not downgraded to silence it.
 
