@@ -187,6 +187,7 @@ Left out on purpose; the full list is in [architecture §13](docs/architecture.m
   go fast on sensible defaults for the remaining open API questions; those defaults are recorded in
   each slice's spec so I could review and override them.
 
-**Chat history:** the complete, unedited AI conversations are kept in [`prompts/`](prompts/).
+**Chat history:** the complete, unedited AI conversations are kept in [`prompts/`](prompts/),
+including the [Claude Code project thread](https://claude.ai/code/project/thread/cshk_0172DAk67sUXwezTNUhA5E2WBi1JmDgPkr333dF4W3Y2ka).
 
 **Reflection:** to be written at the end of the project.
